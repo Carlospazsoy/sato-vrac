@@ -37,14 +37,16 @@ const DB_NAME = "vrac-tracabilite";
 const STORE_NAME = "appState";
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 let products = [];
-let selectedCategory = "Todas";
+let selectedCategory = "all";
+let selectedStatus = "all";
 let toastTimer;
 
 const elements = {
   productCount: document.querySelector("#product-count"),
-  activeCount: document.querySelector("#active-count"),
+  finishedCount: document.querySelector("#finished-count"),
   resultsCount: document.querySelector("#results-count"),
   filters: document.querySelector("#category-filters"),
+  statusFilters: document.querySelector("#status-filters"),
   grid: document.querySelector("#product-grid"),
   emptyState: document.querySelector("#empty-state"),
   search: document.querySelector("#search-input"),
@@ -60,7 +62,7 @@ function openDatabase() {
     const request = indexedDB.open(DB_NAME, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(STORE_NAME);
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("No se pudo abrir la base de datos."));
+    request.onerror = () => reject(request.error || new Error("Impossible d’ouvrir la base de données."));
   });
 }
 
@@ -71,7 +73,7 @@ async function loadProducts() {
     stored = await new Promise((resolve, reject) => {
       const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get("products");
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error || new Error("No se pudieron leer los productos."));
+      request.onerror = () => reject(request.error || new Error("Impossible de lire les produits."));
     });
   } finally {
     db.close();
@@ -92,8 +94,8 @@ async function saveProducts(nextProducts) {
       const transaction = db.transaction(STORE_NAME, "readwrite");
       transaction.objectStore(STORE_NAME).put(nextProducts, "products");
       transaction.oncomplete = resolve;
-      transaction.onerror = () => reject(transaction.error || new Error("No se pudieron guardar los cambios."));
-      transaction.onabort = () => reject(transaction.error || new Error("No se pudieron guardar los cambios."));
+      transaction.onerror = () => reject(transaction.error || new Error("Impossible d’enregistrer les modifications."));
+      transaction.onabort = () => reject(transaction.error || new Error("Impossible d’enregistrer les modifications."));
     });
   } finally {
     db.close();
@@ -102,11 +104,11 @@ async function saveProducts(nextProducts) {
 
 function renderFilters() {
   elements.filters.replaceChildren();
-  ["Todas", ...CATEGORIES].forEach(category => {
+  [["Toutes les catégories", "all"], ...CATEGORIES.map(category => [category, category])].forEach(([label, category]) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `filter-chip${selectedCategory === category ? " active" : ""}`;
-    button.textContent = category;
+    button.textContent = label;
     button.setAttribute("aria-pressed", String(selectedCategory === category));
     button.addEventListener("click", () => {
       selectedCategory = category;
@@ -114,6 +116,27 @@ function renderFilters() {
       renderProducts();
     });
     elements.filters.append(button);
+  });
+}
+
+function renderStatusFilters() {
+  const statuses = [
+    ["Tous les lots", "all"],
+    ["Terminés", "finished"]
+  ];
+  elements.statusFilters.replaceChildren();
+  statuses.forEach(([label, status]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `filter-chip${selectedStatus === status ? " active" : ""}`;
+    button.textContent = label;
+    button.setAttribute("aria-pressed", String(selectedStatus === status));
+    button.addEventListener("click", () => {
+      selectedStatus = status;
+      renderStatusFilters();
+      renderProducts();
+    });
+    elements.statusFilters.append(button);
   });
 }
 
@@ -132,6 +155,10 @@ function localDateString(date = new Date()) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function photoWasSavedToday(trace) {
+  return Boolean(trace.photoName?.startsWith(`${localDateString()}_`));
 }
 
 function makePhotoFileName(productName, mimeType, date = new Date()) {
@@ -173,10 +200,13 @@ function normalizeProducts(storedProducts) {
 }
 
 function renderProducts() {
-  const query = elements.search.value.trim().toLocaleLowerCase("es");
+  const query = elements.search.value.trim().toLocaleLowerCase("fr");
   const filtered = products.filter(product => {
-    const matchesText = product.name.toLocaleLowerCase("es").includes(query);
-    return matchesText && (selectedCategory === "Todas" || product.category === selectedCategory);
+    const trace = latestTrace(product);
+    const matchesText = product.name.toLocaleLowerCase("fr").includes(query);
+    const matchesCategory = selectedCategory === "all" || product.category === selectedCategory;
+    const matchesStatus = selectedStatus === "all" || trace?.status === selectedStatus;
+    return matchesText && matchesCategory && matchesStatus;
   });
 
   elements.grid.replaceChildren();
@@ -185,7 +215,7 @@ function renderProducts() {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "product-card";
-    card.setAttribute("aria-label", `${product.name}, ${trace ? trace.status === "finished" ? "último lote finalizado" : "en uso" : "sin trazabilidad"}`);
+    card.setAttribute("aria-label", `${product.name}, ${trace ? trace.status === "finished" ? "dernier lot terminé" : "lot ouvert" : "aucune traçabilité"}`);
 
     const top = document.createElement("span");
     top.className = "card-top";
@@ -206,7 +236,7 @@ function renderProducts() {
     const dot = document.createElement("span");
     dot.className = `mini-dot${trace && trace.status === "open" ? " active" : ""}`;
     const status = document.createElement("span");
-    status.textContent = trace ? trace.status === "open" ? `En uso · ${formatDate(trace.recordedOn)}` : `Finalizado · ${formatDate(trace.finished)}` : "Sin trazabilidad";
+    status.textContent = trace ? trace.status === "open" ? `Lot ouvert · ${formatDate(trace.recordedOn)}` : `Terminé · ${formatDate(trace.finished)}` : "Aucune traçabilité";
     meta.append(dot, status);
     card.append(top, name, meta);
     card.addEventListener("click", () => showHistory(product.id));
@@ -214,8 +244,8 @@ function renderProducts() {
   });
 
   elements.productCount.textContent = String(products.length);
-  elements.activeCount.textContent = String(products.filter(product => latestTrace(product)?.status === "open").length);
-  elements.resultsCount.textContent = `${filtered.length} ${filtered.length === 1 ? "producto" : "productos"}`;
+  elements.finishedCount.textContent = String(products.filter(product => latestTrace(product)?.status === "finished").length);
+  elements.resultsCount.textContent = `${filtered.length} ${filtered.length === 1 ? "produit" : "produits"}`;
   elements.emptyState.hidden = filtered.length !== 0;
 }
 
@@ -238,21 +268,21 @@ function heading(product, subtitle) {
 function showHistory(productId) {
   const product = products.find(item => item.id === productId);
   elements.modalContent.replaceChildren();
-  elements.modalContent.append(heading(product, `${product.traces.length} ${product.traces.length === 1 ? "registro" : "registros"} de trazabilidad`));
+  elements.modalContent.append(heading(product, `${product.traces.length} ${product.traces.length === 1 ? "entrée" : "entrées"} de traçabilité`));
 
   const actions = document.createElement("div");
   actions.className = "modal-actions";
   const addButton = document.createElement("button");
   addButton.type = "button";
   addButton.className = "primary-button";
-  addButton.textContent = "+  Agregar trazabilidad";
+  addButton.textContent = "+  Ajouter une traçabilité";
   addButton.addEventListener("click", () => showTraceForm(productId));
   actions.append(addButton);
   elements.modalContent.append(actions);
 
   const historyTitle = document.createElement("h3");
   historyTitle.className = "history-title";
-  historyTitle.textContent = "Historial";
+  historyTitle.textContent = "Historique";
   elements.modalContent.append(historyTitle);
 
   const history = document.createElement("div");
@@ -261,7 +291,7 @@ function showHistory(productId) {
   if (!traces.length) {
     const empty = document.createElement("div");
     empty.className = "no-history";
-    empty.textContent = "Todavía no hay registros de trazabilidad. Agrega el primero para este producto.";
+    empty.textContent = "Aucun historique pour le moment. Ajoutez la première fiche de traçabilité de ce produit.";
     history.append(empty);
   }
   traces.forEach(trace => {
@@ -270,14 +300,14 @@ function showHistory(productId) {
     const top = document.createElement("div");
     top.className = "history-item-top";
     const title = document.createElement("strong");
-    title.textContent = `Registro del ${formatDate(trace.recordedOn)}`;
+    title.textContent = `Suivi du ${formatDate(trace.recordedOn)}`;
     const badge = document.createElement("span");
     badge.className = `status-pill${trace.status === "finished" ? " finished" : ""}`;
-    badge.textContent = trace.status === "finished" ? "Lote finalizado" : "Abierto · en uso";
+    badge.textContent = trace.status === "finished" ? "Lot terminé" : "Lot ouvert";
     top.append(title, badge);
     const dates = document.createElement("div");
     dates.className = "history-dates";
-    [["Registro", trace.recordedOn], ["Finalización", trace.finished]].forEach(([label, date]) => {
+    [["Suivi", trace.recordedOn], ["Date de fin", trace.finished]].forEach(([label, date]) => {
       const cell = document.createElement("div");
       cell.className = "history-date";
       const caption = document.createElement("span");
@@ -292,7 +322,7 @@ function showHistory(productId) {
       const finishButton = document.createElement("button");
       finishButton.type = "button";
       finishButton.className = "secondary-button finish-button";
-      finishButton.textContent = "Registrar finalización";
+      finishButton.textContent = "Marquer le lot comme terminé";
       finishButton.addEventListener("click", () => showFinishForm(product.id, trace.id));
       item.append(finishButton);
     }
@@ -300,13 +330,21 @@ function showHistory(productId) {
       const image = document.createElement("img");
       image.className = "history-photo";
       image.src = trace.photo;
-      image.alt = `Etiqueta de trazabilidad de ${product.name}`;
+      image.alt = `Étiquette de traçabilité de ${product.name}`;
       const photoName = document.createElement("a");
       photoName.className = "download-photo";
       photoName.href = trace.photo;
       photoName.download = trace.photoName;
       photoName.textContent = trace.photoName;
       item.append(image, photoName);
+      if (photoWasSavedToday(trace)) {
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "delete-photo";
+        deleteButton.textContent = "Supprimer la photo";
+        deleteButton.addEventListener("click", () => deleteTracePhoto(product.id, trace.id));
+        item.append(deleteButton);
+      }
     }
     history.append(item);
   });
@@ -314,21 +352,50 @@ function showHistory(productId) {
   openModal();
 }
 
+async function deleteTracePhoto(productId, traceId) {
+  const product = products.find(item => item.id === productId);
+  const trace = product?.traces.find(item => item.id === traceId);
+  if (!trace?.photo) {
+    showToast("Cette photo n’est plus disponible.");
+    return;
+  }
+  if (!photoWasSavedToday(trace)) {
+    showToast("Seules les photos enregistrées aujourd’hui peuvent être supprimées.");
+    return;
+  }
+  if (!window.confirm("Supprimer cette photo ? Cette action est définitive.")) return;
+
+  const updated = products.map(item => item.id === productId ? {
+    ...item,
+    traces: item.traces.map(entry => entry.id === traceId
+      ? { ...entry, photo: "", photoName: "" }
+      : entry)
+  } : item);
+  try {
+    await saveProducts(updated);
+    products = updated;
+    showHistory(productId);
+    showToast("Photo supprimée.");
+  } catch (error) {
+    showToast(`Impossible de supprimer la photo. ${error.message}`);
+  }
+}
+
 function showFinishForm(productId, traceId) {
   const product = products.find(item => item.id === productId);
   const trace = product.traces.find(item => item.id === traceId);
   elements.modalContent.replaceChildren();
-  elements.modalContent.append(heading(product, `Completa el lote registrado el ${formatDate(trace.recordedOn)}.`));
+  elements.modalContent.append(heading(product, `Terminez le lot suivi depuis le ${formatDate(trace.recordedOn)}.`));
 
   const intro = document.createElement("p");
   intro.className = "form-intro";
-  intro.textContent = "Registra cuándo se terminó el producto. Si hace falta, añade una foto de la etiqueta recortada.";
+  intro.textContent = "Indiquez la date à laquelle le produit a été terminé. Ajoutez si besoin une photo de l’étiquette découpée.";
   elements.modalContent.append(intro);
 
   const form = document.createElement("form");
   form.className = "trace-form";
   form.noValidate = true;
-  const finishedField = makeDateField("Fecha de finalización *", "finished", true);
+  const finishedField = makeDateField("Date de fin *", "finished", true);
   const photoUpload = makePhotoUpload();
   const error = document.createElement("p");
   error.className = "form-error";
@@ -342,12 +409,12 @@ function showFinishForm(productId, traceId) {
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.className = "secondary-button";
-  cancel.textContent = "Volver al historial";
+  cancel.textContent = "Retour à l’historique";
   cancel.addEventListener("click", () => showHistory(productId));
   const submit = document.createElement("button");
   submit.type = "submit";
   submit.className = "primary-button";
-  submit.textContent = "Guardar finalización";
+  submit.textContent = "Enregistrer la fin du lot";
   footer.append(cancel, submit);
   form.append(finishedField, photoUpload.field, error, footer);
   elements.modalContent.append(form);
@@ -358,16 +425,16 @@ function showFinishForm(productId, traceId) {
     const finished = form.elements.finished.value;
     const file = getSelectedPhoto();
     if (!finished) {
-      showFormError(error, "Indica la fecha de finalización.");
+      showFormError(error, "Indiquez la date de fin.");
       return;
     }
     if (file && (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > MAX_PHOTO_BYTES)) {
-      showFormError(error, "Elige una imagen JPG, PNG o WEBP de hasta 8 MB.");
+      showFormError(error, "Choisissez une image JPG, PNG ou WEBP de 8 Mo maximum.");
       return;
     }
 
     submit.disabled = true;
-    submit.textContent = "Guardando…";
+    submit.textContent = "Enregistrement…";
     try {
       const photo = file ? await readFileAsDataUrl(file) : trace.photo;
       const photoName = file ? makePhotoFileName(product.name, file.type) : trace.photoName;
@@ -381,11 +448,11 @@ function showFinishForm(productId, traceId) {
       products = updated;
       renderProducts();
       showHistory(productId);
-      showToast("Finalización guardada correctamente.");
+      showToast("Fin du lot enregistrée.");
     } catch (saveError) {
-      showFormError(error, `No se pudo guardar la finalización. ${saveError.message}`);
+      showFormError(error, `Impossible d’enregistrer la fin du lot. ${saveError.message}`);
       submit.disabled = false;
-      submit.textContent = "Guardar finalización";
+      submit.textContent = "Enregistrer la fin du lot";
     }
   });
   openModal();
@@ -394,34 +461,31 @@ function showFinishForm(productId, traceId) {
 function showTraceForm(productId) {
   const product = products.find(item => item.id === productId);
   elements.modalContent.replaceChildren();
-  elements.modalContent.append(heading(product, "Registra el estado del lote y añade una foto de su etiqueta."));
+  elements.modalContent.append(heading(product, "Ajoutez une photo de l’étiquette et indiquez si le produit est terminé."));
 
   const intro = document.createElement("p");
   intro.className = "form-intro";
-  intro.textContent = "La fecha de recepción y apertura se anotan en la etiqueta. La imagen se guarda en este dispositivo.";
+  intro.textContent = "Les dates de réception et d’ouverture restent notées sur l’étiquette. La photo est enregistrée sur cet appareil.";
   elements.modalContent.append(intro);
 
   const form = document.createElement("form");
   form.className = "trace-form";
   form.noValidate = true;
-  const statusField = document.createElement("div");
-  statusField.className = "field";
-  const statusLabel = document.createElement("label");
-  statusLabel.htmlFor = "trace-status";
-  statusLabel.textContent = "Estado del producto *";
-  const statusSelect = document.createElement("select");
-  statusSelect.id = "trace-status";
-  statusSelect.name = "status";
-  const openOption = new Option("Abierto · se utilizará posteriormente", "open");
-  const finishedOption = new Option("Finalizado · producto agotado", "finished");
-  statusSelect.append(openOption, finishedOption);
-  statusField.append(statusLabel, statusSelect);
+  const finishedToggle = document.createElement("label");
+  finishedToggle.className = "checkbox-field";
+  const finishedCheckbox = document.createElement("input");
+  finishedCheckbox.type = "checkbox";
+  finishedCheckbox.name = "isFinished";
+  finishedCheckbox.id = "trace-is-finished";
+  const finishedLabel = document.createElement("span");
+  finishedLabel.textContent = "Produit terminé";
+  finishedToggle.append(finishedCheckbox, finishedLabel);
 
-  const finishedField = makeDateField("Fecha de finalización *", "finished", false);
+  const finishedField = makeDateField("Date de fin *", "finished", false);
   finishedField.hidden = true;
   const hint = document.createElement("p");
   hint.className = "form-hint";
-  hint.textContent = "Solo si se terminó todo el producto.";
+  hint.textContent = "Uniquement si le produit est entièrement épuisé.";
   finishedField.append(hint);
 
   const photoUpload = makePhotoUpload();
@@ -438,38 +502,38 @@ function showTraceForm(productId) {
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.className = "secondary-button";
-  cancel.textContent = "Volver al historial";
+  cancel.textContent = "Retour à l’historique";
   cancel.addEventListener("click", () => showHistory(productId));
   const submit = document.createElement("button");
   submit.type = "submit";
   submit.className = "primary-button";
-  submit.textContent = "Guardar registro";
+  submit.textContent = "Enregistrer le suivi";
   footer.append(cancel, submit);
-  form.append(statusField, finishedField, photoUpload.field, error, footer);
+  form.append(finishedToggle, finishedField, photoUpload.field, error, footer);
   elements.modalContent.append(form);
 
-  statusSelect.addEventListener("change", () => {
-    const isFinished = statusSelect.value === "finished";
+  finishedCheckbox.addEventListener("change", () => {
+    const isFinished = finishedCheckbox.checked;
     finishedField.hidden = !isFinished;
     finishedField.querySelector("input").required = isFinished;
   });
   form.addEventListener("submit", async event => {
     event.preventDefault();
     error.hidden = true;
-    const status = form.elements.status.value;
+    const status = finishedCheckbox.checked ? "finished" : "open";
     const finished = form.elements.finished.value;
     const file = getSelectedPhoto();
     if (status === "finished" && !finished) {
-      showFormError(error, "Indica la fecha de finalización.");
+      showFormError(error, "Indiquez la date de fin.");
       return;
     }
     if (file && (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > MAX_PHOTO_BYTES)) {
-      showFormError(error, "Elige una imagen JPG, PNG o WEBP de hasta 8 MB.");
+      showFormError(error, "Choisissez une image JPG, PNG ou WEBP de 8 Mo maximum.");
       return;
     }
 
     submit.disabled = true;
-    submit.textContent = "Guardando…";
+    submit.textContent = "Enregistrement…";
     try {
       const photo = file ? await readFileAsDataUrl(file) : "";
       const savedAt = new Date();
@@ -489,11 +553,11 @@ function showTraceForm(productId) {
       products = updated;
       renderProducts();
       showHistory(productId);
-      showToast("Trazabilidad guardada correctamente.");
+      showToast("Suivi enregistré.");
     } catch (saveError) {
-      showFormError(error, `No se pudo guardar el registro. ${saveError.message}`);
+      showFormError(error, `Impossible d’enregistrer le suivi. ${saveError.message}`);
       submit.disabled = false;
-      submit.textContent = "Guardar registro";
+      submit.textContent = "Enregistrer le suivi";
     }
   });
   openModal();
@@ -504,7 +568,7 @@ function makePhotoUpload() {
   field.className = "field";
   const label = document.createElement("span");
   label.className = "upload-label";
-  label.textContent = "Foto de la etiqueta";
+  label.textContent = "Photo de l’étiquette";
   const upload = document.createElement("div");
   upload.className = "upload-box";
   const icon = document.createElement("span");
@@ -514,9 +578,9 @@ function makePhotoUpload() {
   const copy = document.createElement("span");
   copy.className = "upload-copy";
   const title = document.createElement("strong");
-  title.textContent = "Añade una foto de la etiqueta";
+  title.textContent = "Ajoutez une photo de l’étiquette";
   const status = document.createElement("span");
-  status.textContent = "Usa la cámara o selecciona una imagen · máx. 8 MB";
+  status.textContent = "Prenez une photo ou choisissez une image · 8 Mo max.";
   copy.append(title, status);
   const actions = document.createElement("div");
   actions.className = "upload-actions";
@@ -526,11 +590,11 @@ function makePhotoUpload() {
   const cameraButton = document.createElement("label");
   cameraButton.className = "upload-button";
   cameraButton.htmlFor = cameraInput.id;
-  cameraButton.textContent = "Tomar foto";
+  cameraButton.textContent = "Prendre une photo";
   const uploadButton = document.createElement("label");
   uploadButton.className = "upload-button";
   uploadButton.htmlFor = uploadInput.id;
-  uploadButton.textContent = "Subir foto";
+  uploadButton.textContent = "Importer une photo";
   actions.append(cameraButton, uploadButton, cameraInput, uploadInput);
   upload.append(icon, copy, actions);
   field.append(label, upload);
@@ -556,7 +620,7 @@ function bindPhotoSelection(photoUpload, productName, onChange) {
       otherInput.value = "";
       photoUpload.status.textContent = makePhotoFileName(productName, selectedFile.type);
     } else {
-      photoUpload.status.textContent = "Usa la cámara o selecciona una imagen · máx. 8 MB";
+      photoUpload.status.textContent = "Prenez une photo ou choisissez une image · 8 Mo max.";
     }
     onChange();
   }));
@@ -586,8 +650,8 @@ function showFormError(element, message) {
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("No se pudo leer la imagen."));
-    reader.onerror = () => reject(reader.error || new Error("No se pudo leer la imagen."));
+    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Impossible de lire l’image."));
+    reader.onerror = () => reject(reader.error || new Error("Impossible de lire l’image."));
     reader.readAsDataURL(file);
   });
 }
@@ -627,11 +691,12 @@ async function initialize() {
   try {
     products = await loadProducts();
     renderFilters();
+    renderStatusFilters();
     renderProducts();
   } catch (error) {
     elements.grid.replaceChildren();
     elements.emptyState.hidden = false;
-    elements.emptyState.querySelector("h3").textContent = "No se pudo cargar el catálogo";
+    elements.emptyState.querySelector("h3").textContent = "Impossible de charger le catalogue";
     elements.emptyState.querySelector("p").textContent = error.message;
     elements.resultsCount.textContent = "";
   }

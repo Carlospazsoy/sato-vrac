@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="es">
+<html lang="fr">
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f6f5ef">
-    <title>Vrac — Trazabilidad de productos</title>
+    <title>Vrac — Traçabilité des produits</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -14,24 +14,24 @@
   <body>
     <div class="app-shell">
       <header class="topbar">
-        <a class="brand" href="#" aria-label="Vrac, inicio">
+        <a class="brand" href="#" aria-label="Vrac, accueil">
           <span class="brand-mark" aria-hidden="true">v.</span>
           <span>vrac<span class="brand-period">.</span></span>
         </a>
-        <div class="topbar-note"><span class="status-dot"></span> Espacio de trabajo personal</div>
+        <div class="topbar-note"><span class="status-dot"></span> Espace personnel</div>
       </header>
 
       <main>
         <section class="hero">
           <div class="hero-copy">
-            <p class="eyebrow">GESTIÓN DE PRODUCTOS A GRANEL</p>
-            <h1>Todo bajo<br>control<span class="hero-period">.</span></h1>
-            <p class="hero-description">Sigue cada producto desde su recepción hasta la última cucharada.</p>
+            <p class="eyebrow">SUIVI DES PRODUITS EN VRAC</p>
+            <h1>Tout sous<br>contrôle<span class="hero-period">.</span></h1>
+            <p class="hero-description">Suivez chaque produit de sa réception jusqu’à la dernière cuillerée.</p>
           </div>
-          <div class="hero-stats" aria-label="Resumen del catálogo">
-            <div class="stat"><strong id="product-count">20</strong><span>productos</span></div>
+          <div class="hero-stats" aria-label="Résumé du catalogue">
+            <div class="stat"><strong id="product-count">20</strong><span>produits</span></div>
             <div class="stat-divider"></div>
-            <div class="stat"><strong id="active-count">0</strong><span>en uso</span></div>
+            <div class="stat"><strong id="finished-count">0</strong><span>lots terminés</span></div>
           </div>
           <span class="hero-decoration decoration-one" aria-hidden="true"></span>
           <span class="hero-decoration decoration-two" aria-hidden="true"></span>
@@ -40,8 +40,8 @@
         <section class="catalog-section" aria-labelledby="catalog-title">
           <div class="section-heading">
             <div>
-              <p class="eyebrow">TU DESPENSA</p>
-              <h2 id="catalog-title">Productos</h2>
+              <p class="eyebrow">VOTRE ÉPICERIE</p>
+              <h2 id="catalog-title">Produits</h2>
             </div>
             <span class="results-count" id="results-count"></span>
           </div>
@@ -49,32 +49,41 @@
           <div class="toolbar">
             <label class="search-box">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.2 4.2"></path></svg>
-              <span class="sr-only">Buscar productos</span>
-              <input id="search-input" type="search" placeholder="Buscar un producto..." autocomplete="off">
+              <span class="sr-only">Rechercher des produits</span>
+              <input id="search-input" type="search" placeholder="Rechercher un produit…" autocomplete="off">
               <kbd>/</kbd>
             </label>
-            <div class="category-filters" id="category-filters" aria-label="Filtrar por categoría"></div>
+            <div class="filter-stack">
+              <div class="filter-group">
+                <span class="filter-caption">Catégories</span>
+                <div class="category-filters" id="category-filters" aria-label="Filtrer par catégorie"></div>
+              </div>
+              <div class="filter-group">
+                <span class="filter-caption">État des lots</span>
+                <div class="status-filters" id="status-filters" aria-label="Filtrer par état du lot"></div>
+              </div>
+            </div>
           </div>
 
           <div class="product-grid" id="product-grid" aria-live="polite"></div>
           <div class="empty-state" id="empty-state" hidden>
             <span class="empty-icon" aria-hidden="true">⌕</span>
-            <h3>No encontramos ese producto</h3>
-            <p>Prueba con otro nombre o elige una categoría distinta.</p>
+            <h3>Aucun produit trouvé</h3>
+            <p>Essayez un autre nom ou modifiez les filtres.</p>
           </div>
         </section>
       </main>
 
       <footer>
         <span class="footer-brand">vrac<span class="brand-period">.</span></span>
-        <span>La historia de cada producto, siempre a mano.</span>
-        <span class="storage-note"><span class="status-dot"></span> Guardado en este dispositivo</span>
+        <span>L’historique de chaque produit, toujours à portée de main.</span>
+        <span class="storage-note"><span class="status-dot"></span> Enregistré sur cet appareil</span>
       </footer>
     </div>
 
     <div class="modal-backdrop" id="modal-backdrop" hidden>
       <section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-        <button class="modal-close" id="modal-close" type="button" aria-label="Cerrar">×</button>
+        <button class="modal-close" id="modal-close" type="button" aria-label="Fermer">×</button>
         <div id="modal-content"></div>
       </section>
     </div>

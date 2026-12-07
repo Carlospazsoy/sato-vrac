@@ -1,9 +1,11 @@
-# Vrac — Trazabilidad de productos a granel
+# Vrac — Traçabilité des produits en vrac
 
-Aplicación web sencilla para consultar productos por nombre o categoría y registrar el estado, la fecha de finalización y la foto de la etiqueta de cada lote. Las fechas de recepción y apertura se anotan en la etiqueta física.
+Application web pour rechercher des produits par nom, filtrer par catégorie ou afficher les lots terminés, et consulter l’historique de traçabilité.
 
-## Usar la aplicación
+## Utilisation
 
-Abre `index.html` en un navegador moderno. El catálogo incluye cinco productos de ejemplo en cada una de las cuatro categorías. Selecciona un producto para consultar el historial o añadir un registro. Puedes tomar una foto con la cámara del teléfono o seleccionar una imagen existente. Las imágenes se guardan con un nombre automático `AAAA-MM-DD_nombre_del_producto.ext` y se pueden descargar desde el historial.
+Ouvrez `index.html` dans un navigateur moderne. Le catalogue contient cinq exemples dans chacune des quatre catégories. Sélectionnez un produit pour consulter son historique ou ajouter un suivi. Les dates de réception et d’ouverture restent notées sur l’étiquette physique. À l’ajout d’un suivi, cochez « Produit terminé » uniquement si le lot est épuisé. Vous pouvez prendre une photo avec l’appareil photo du téléphone ou importer une image existante.
 
-Los registros y las fotos se guardan en IndexedDB en el navegador y dispositivo actuales. No se envían a ningún servicio externo. Para usar la aplicación desde más de un dispositivo o compartir los datos, hace falta configurar una integración autenticada con Google Drive o Google Sheets; esa sincronización no está incluida en esta primera versión.
+Les photos sont enregistrées sous un nom automatique au format `AAAA-MM-JJ_nom_du_produit.ext` et peuvent être téléchargées depuis l’historique. Une photo ne peut être supprimée que le jour de son enregistrement.
+
+Les suivis et les photos sont conservés dans IndexedDB sur le navigateur et l’appareil actuels. Aucune donnée n’est envoyée à un service externe. Pour partager les données entre plusieurs appareils, une intégration authentifiée avec Google Drive ou Google Sheets devra être configurée.
