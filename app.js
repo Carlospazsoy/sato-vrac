@@ -36,17 +36,25 @@ const SEED_PRODUCTS = [
 const DB_NAME = "vrac-tracabilite";
 const STORE_NAME = "appState";
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+const MAX_CLOUD_PHOTO_PREVIEWS = 3;
 let products = [];
 let selectedCategory = "all";
 let selectedStatus = "all";
+let selectedDateFilter = "all";
 let toastTimer;
+let spreadsheetUrl = "";
 
 const elements = {
   productCount: document.querySelector("#product-count"),
-  finishedCount: document.querySelector("#finished-count"),
+  outOfStockCount: document.querySelector("#out-of-stock-count"),
   resultsCount: document.querySelector("#results-count"),
   filters: document.querySelector("#category-filters"),
   statusFilters: document.querySelector("#status-filters"),
+  dateFilter: document.querySelector("#date-filter"),
+  customDateRange: document.querySelector("#custom-date-range"),
+  customDateStart: document.querySelector("#custom-date-start"),
+  customDateEnd: document.querySelector("#custom-date-end"),
+  dateRangeError: document.querySelector("#date-range-error"),
   grid: document.querySelector("#product-grid"),
   emptyState: document.querySelector("#empty-state"),
   search: document.querySelector("#search-input"),
@@ -54,8 +62,23 @@ const elements = {
   modal: document.querySelector("#modal"),
   modalContent: document.querySelector("#modal-content"),
   close: document.querySelector("#modal-close"),
-  toast: document.querySelector("#toast")
+  toast: document.querySelector("#toast"),
+  storageStatus: document.querySelector("#storage-status"),
+  spreadsheetLink: document.querySelector("#spreadsheet-link")
 };
+
+function isAppsScript() {
+  return typeof google !== "undefined" && Boolean(google.script && google.script.run);
+}
+
+function callAppsScript(functionName, ...args) {
+  return new Promise((resolve, reject) => {
+    const runner = google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(error => reject(new Error(error.message || "Erreur Google Apps Script.")));
+    runner[functionName](...args);
+  });
+}
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -67,6 +90,15 @@ function openDatabase() {
 }
 
 async function loadProducts() {
+  if (isAppsScript()) {
+    const cloudData = await callAppsScript("getCloudData");
+    spreadsheetUrl = cloudData.spreadsheetUrl;
+    return SEED_PRODUCTS.map(product => ({
+      ...product,
+      traces: cloudData.traces.filter(trace => trace.productId === product.id)
+    }));
+  }
+
   const db = await openDatabase();
   let stored;
   try {
@@ -121,8 +153,8 @@ function renderFilters() {
 
 function renderStatusFilters() {
   const statuses = [
-    ["Tous les lots", "all"],
-    ["Terminés", "finished"]
+    ["Tous les produits", "all"],
+    ["Sans stock", "outOfStock"]
   ];
   elements.statusFilters.replaceChildren();
   statuses.forEach(([label, status]) => {
@@ -150,6 +182,20 @@ function formatDate(value) {
   return `${day}/${month}/${year}`;
 }
 
+function parseFrenchDate(value) {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value.trim());
+  if (!match) return "";
+
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  if (year < 1000 || month < 1 || month > 12) return "";
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (day < 1 || day > lastDay) return "";
+
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
 function localDateString(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -158,7 +204,18 @@ function localDateString(date = new Date()) {
 }
 
 function photoWasSavedToday(trace) {
-  return Boolean(trace.photoName?.startsWith(`${localDateString()}_`));
+  return photoDateFromName(trace.photoName) === localDateString();
+}
+
+function photoDateFromName(photoName) {
+  const legacyMatch = /^(\d{4}-\d{2}-\d{2})_/.exec(photoName || "");
+  if (legacyMatch) return legacyMatch[1];
+  const currentMatch = /_(\d{4}-\d{2}-\d{2})(?:_\d{6})?(?: \(\d+\))?\.(?:jpg|png|webp)$/.exec(photoName || "");
+  return currentMatch ? currentMatch[1] : "";
+}
+
+function traceHasPhoto(trace) {
+  return Boolean(trace.photo || trace.drivePhotoId);
 }
 
 function makePhotoFileName(productName, mimeType, date = new Date()) {
@@ -168,7 +225,29 @@ function makePhotoFileName(productName, mimeType, date = new Date()) {
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_|_$/g, "");
   const extension = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[mimeType];
-  return `${localDateString(date)}_${productPart}.${extension}`;
+  return `${productPart}_${localDateString(date)}.${extension}`;
+}
+
+function makeUniqueLocalPhotoName(category, photoName) {
+  const existingNames = new Set();
+  products.forEach(product => {
+    if (product.category === category) {
+      product.traces.forEach(trace => {
+        if (trace.photoName) existingNames.add(trace.photoName);
+      });
+    }
+  });
+
+  const extensionIndex = photoName.lastIndexOf(".");
+  const baseName = photoName.slice(0, extensionIndex);
+  const extension = photoName.slice(extensionIndex);
+  let candidate = photoName;
+  let suffix = 1;
+  while (existingNames.has(candidate)) {
+    candidate = `${baseName} (${suffix})${extension}`;
+    suffix += 1;
+  }
+  return candidate;
 }
 
 function normalizeProducts(storedProducts) {
@@ -182,15 +261,18 @@ function normalizeProducts(storedProducts) {
       const photoName = trace.photoName || (trace.photo
         ? makePhotoFileName(product.name, photoType, new Date(`${recordedOn}T12:00:00`))
         : "");
-      if (trace.received || trace.opened || !trace.createdAt || !trace.recordedOn || (trace.photo && !trace.photoName)) {
+      const status = trace.status || (trace.finished ? "finished" : "open");
+      if (trace.received || trace.opened || !trace.createdAt || !trace.recordedOn
+        || typeof trace.outOfStock !== "boolean" || (trace.photo && !trace.photoName)) {
         changed = true;
       }
       return {
         id: trace.id || `trace-${product.id}-${index}`,
         createdAt,
         recordedOn,
-        status: trace.status || (trace.finished ? "finished" : "open"),
+        status,
         finished: trace.finished || "",
+        outOfStock: typeof trace.outOfStock === "boolean" ? trace.outOfStock : status === "finished",
         photo: trace.photo || "",
         photoName
       };
@@ -201,12 +283,30 @@ function normalizeProducts(storedProducts) {
 
 function renderProducts() {
   const query = elements.search.value.trim().toLocaleLowerCase("fr");
+  const today = localDateString();
+  const weekStartDate = new Date();
+  weekStartDate.setDate(weekStartDate.getDate() - 6);
+  const weekStart = localDateString(weekStartDate);
+  const customDateStart = elements.customDateStart.value;
+  const customDateEnd = elements.customDateEnd.value;
+  const invalidDateRange = selectedDateFilter === "custom"
+    && customDateStart
+    && customDateEnd
+    && customDateStart > customDateEnd;
+  elements.dateRangeError.hidden = !invalidDateRange;
   const filtered = products.filter(product => {
     const trace = latestTrace(product);
     const matchesText = product.name.toLocaleLowerCase("fr").includes(query);
     const matchesCategory = selectedCategory === "all" || product.category === selectedCategory;
-    const matchesStatus = selectedStatus === "all" || trace?.status === selectedStatus;
-    return matchesText && matchesCategory && matchesStatus;
+    const matchesStatus = selectedStatus === "all"
+      || (selectedStatus === "outOfStock" && Boolean(trace?.outOfStock));
+    const matchesDate = selectedDateFilter === "all" || product.traces.some(entry => {
+      if (!entry.recordedOn) return false;
+      if (selectedDateFilter === "last-week") return entry.recordedOn >= weekStart && entry.recordedOn <= today;
+      return Boolean(customDateStart && customDateEnd && !invalidDateRange
+        && entry.recordedOn >= customDateStart && entry.recordedOn <= customDateEnd);
+    });
+    return matchesText && matchesCategory && matchesStatus && matchesDate;
   });
 
   elements.grid.replaceChildren();
@@ -215,7 +315,7 @@ function renderProducts() {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "product-card";
-    card.setAttribute("aria-label", `${product.name}, ${trace ? trace.status === "finished" ? "dernier lot terminé" : "lot ouvert" : "aucune traçabilité"}`);
+    card.setAttribute("aria-label", `${product.name}, ${trace ? trace.outOfStock ? "aucun stock" : "en stock" : "aucune traçabilité"}`);
 
     const top = document.createElement("span");
     top.className = "card-top";
@@ -234,9 +334,11 @@ function renderProducts() {
     const meta = document.createElement("span");
     meta.className = "card-meta";
     const dot = document.createElement("span");
-    dot.className = `mini-dot${trace && trace.status === "open" ? " active" : ""}`;
+    dot.className = `mini-dot${trace && !trace.outOfStock ? " active" : ""}`;
     const status = document.createElement("span");
-    status.textContent = trace ? trace.status === "open" ? `Lot ouvert · ${formatDate(trace.recordedOn)}` : `Terminé · ${formatDate(trace.finished)}` : "Aucune traçabilité";
+    status.textContent = trace
+      ? `${trace.outOfStock ? "Sans stock" : "En stock"} · boîte terminée le ${formatDate(trace.finished || trace.recordedOn)}`
+      : "Aucune traçabilité";
     meta.append(dot, status);
     card.append(top, name, meta);
     card.addEventListener("click", () => showHistory(product.id));
@@ -244,7 +346,7 @@ function renderProducts() {
   });
 
   elements.productCount.textContent = String(products.length);
-  elements.finishedCount.textContent = String(products.filter(product => latestTrace(product)?.status === "finished").length);
+  elements.outOfStockCount.textContent = String(products.filter(product => latestTrace(product)?.outOfStock).length);
   elements.resultsCount.textContent = `${filtered.length} ${filtered.length === 1 ? "produit" : "produits"}`;
   elements.emptyState.hidden = filtered.length !== 0;
 }
@@ -288,6 +390,7 @@ function showHistory(productId) {
   const history = document.createElement("div");
   history.className = "history-list";
   const traces = product.traces.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  let cloudPreviewCount = 0;
   if (!traces.length) {
     const empty = document.createElement("div");
     empty.className = "no-history";
@@ -303,8 +406,14 @@ function showHistory(productId) {
     title.textContent = `Suivi du ${formatDate(trace.recordedOn)}`;
     const badge = document.createElement("span");
     badge.className = `status-pill${trace.status === "finished" ? " finished" : ""}`;
-    badge.textContent = trace.status === "finished" ? "Lot terminé" : "Lot ouvert";
-    top.append(title, badge);
+    badge.textContent = trace.status === "finished" ? "Boîte terminée" : "Boîte en cours";
+    const stockState = document.createElement("span");
+    stockState.className = `status-pill stock-pill${trace.outOfStock ? " out-of-stock" : ""}`;
+    stockState.textContent = trace.outOfStock ? "Plus de boîtes en stock" : "Boîtes encore en stock";
+    const states = document.createElement("span");
+    states.className = "history-state";
+    states.append(badge, stockState);
+    top.append(title, states);
     const dates = document.createElement("div");
     dates.className = "history-dates";
     [["Suivi", trace.recordedOn], ["Date de fin", trace.finished]].forEach(([label, date]) => {
@@ -322,21 +431,50 @@ function showHistory(productId) {
       const finishButton = document.createElement("button");
       finishButton.type = "button";
       finishButton.className = "secondary-button finish-button";
-      finishButton.textContent = "Marquer le lot comme terminé";
+      finishButton.textContent = "Marquer la boîte comme terminée";
       finishButton.addEventListener("click", () => showFinishForm(product.id, trace.id));
       item.append(finishButton);
     }
-    if (trace.photo) {
+    if (traceHasPhoto(trace)) {
       const image = document.createElement("img");
       image.className = "history-photo";
-      image.src = trace.photo;
       image.alt = `Étiquette de traçabilité de ${product.name}`;
+      if (trace.photo) {
+        image.src = trace.photo;
+        item.append(image);
+      } else if (isAppsScript()) {
+        const previewStatus = document.createElement("p");
+        previewStatus.className = "photo-preview-status";
+        previewStatus.setAttribute("role", "status");
+        if (cloudPreviewCount < MAX_CLOUD_PHOTO_PREVIEWS) {
+          cloudPreviewCount += 1;
+          previewStatus.textContent = "Chargement de l’aperçu…";
+          item.append(previewStatus, image);
+          callAppsScript("getTracePhotoData", trace.id).then(photoData => {
+            image.src = photoData;
+            previewStatus.remove();
+          }).catch(error => {
+            image.hidden = true;
+            previewStatus.textContent = `Aperçu indisponible : ${error.message}`;
+          });
+        } else {
+          previewStatus.textContent = "Aperçu non chargé (limite de 3 photos par produit).";
+          item.append(previewStatus);
+        }
+      }
       const photoName = document.createElement("a");
       photoName.className = "download-photo";
-      photoName.href = trace.photo;
-      photoName.download = trace.photoName;
       photoName.textContent = trace.photoName;
-      item.append(image, photoName);
+      if (trace.photo) {
+        photoName.href = trace.photo;
+        photoName.download = trace.photoName;
+      } else {
+        photoName.href = trace.drivePhotoUrl;
+        photoName.target = "_blank";
+        photoName.rel = "noopener noreferrer";
+        photoName.textContent = `${trace.photoName} · Ouvrir dans Google Drive`;
+      }
+      item.append(photoName);
       if (photoWasSavedToday(trace)) {
         const deleteButton = document.createElement("button");
         deleteButton.type = "button";
@@ -355,7 +493,7 @@ function showHistory(productId) {
 async function deleteTracePhoto(productId, traceId) {
   const product = products.find(item => item.id === productId);
   const trace = product?.traces.find(item => item.id === traceId);
-  if (!trace?.photo) {
+  if (!traceHasPhoto(trace || {})) {
     showToast("Cette photo n’est plus disponible.");
     return;
   }
@@ -368,11 +506,15 @@ async function deleteTracePhoto(productId, traceId) {
   const updated = products.map(item => item.id === productId ? {
     ...item,
     traces: item.traces.map(entry => entry.id === traceId
-      ? { ...entry, photo: "", photoName: "" }
+      ? { ...entry, photo: "", photoName: "", drivePhotoId: "", drivePhotoUrl: "" }
       : entry)
   } : item);
   try {
-    await saveProducts(updated);
+    if (isAppsScript()) {
+      await callAppsScript("deleteTracePhoto", traceId, localDateString());
+    } else {
+      await saveProducts(updated);
+    }
     products = updated;
     showHistory(productId);
     showToast("Photo supprimée.");
@@ -385,18 +527,21 @@ function showFinishForm(productId, traceId) {
   const product = products.find(item => item.id === productId);
   const trace = product.traces.find(item => item.id === traceId);
   elements.modalContent.replaceChildren();
-  elements.modalContent.append(heading(product, `Terminez le lot suivi depuis le ${formatDate(trace.recordedOn)}.`));
+  elements.modalContent.append(heading(product, `Terminez la boîte suivie depuis le ${formatDate(trace.recordedOn)}.`));
 
   const intro = document.createElement("p");
   intro.className = "form-intro";
-  intro.textContent = "Indiquez la date à laquelle le produit a été terminé. Ajoutez si besoin une photo de l’étiquette découpée.";
+  intro.textContent = traceHasPhoto(trace)
+    ? "Indiquez quand cette boîte a été terminée et si d’autres boîtes restent en stock. Vous pouvez remplacer la photo de l’étiquette."
+    : "Indiquez quand cette boîte a été terminée, ajoutez une photo de l’étiquette et précisez s’il reste d’autres boîtes en stock.";
   elements.modalContent.append(intro);
 
   const form = document.createElement("form");
   form.className = "trace-form";
   form.noValidate = true;
   const finishedField = makeDateField("Date de fin *", "finished", true);
-  const photoUpload = makePhotoUpload();
+  const stockToggle = makeOutOfStockToggle(trace.outOfStock);
+  const photoUpload = makePhotoUpload(!traceHasPhoto(trace));
   const error = document.createElement("p");
   error.className = "form-error";
   error.hidden = true;
@@ -414,18 +559,22 @@ function showFinishForm(productId, traceId) {
   const submit = document.createElement("button");
   submit.type = "submit";
   submit.className = "primary-button";
-  submit.textContent = "Enregistrer la fin du lot";
+  submit.textContent = "Enregistrer la fin de la boîte";
   footer.append(cancel, submit);
-  form.append(finishedField, photoUpload.field, error, footer);
+  form.append(finishedField, stockToggle.field, photoUpload.field, error, footer);
   elements.modalContent.append(form);
 
   form.addEventListener("submit", async event => {
     event.preventDefault();
     error.hidden = true;
-    const finished = form.elements.finished.value;
+    const finished = parseFrenchDate(form.elements.finished.value);
     const file = getSelectedPhoto();
     if (!finished) {
-      showFormError(error, "Indiquez la date de fin.");
+      showFormError(error, "Indiquez une date valide au format JJ/MM/AAAA.");
+      return;
+    }
+    if (!file && !traceHasPhoto(trace)) {
+      showFormError(error, "Ajoutez une photo de l’étiquette pour terminer cette boîte.");
       return;
     }
     if (file && (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > MAX_PHOTO_BYTES)) {
@@ -436,23 +585,48 @@ function showFinishForm(productId, traceId) {
     submit.disabled = true;
     submit.textContent = "Enregistrement…";
     try {
-      const photo = file ? await readFileAsDataUrl(file) : trace.photo;
-      const photoName = file ? makePhotoFileName(product.name, file.type) : trace.photoName;
+      const photo = file ? await readFileAsDataUrl(file) : "";
+      const requestedPhotoName = file ? makePhotoFileName(product.name, file.type) : "";
+      const photoName = file && !isAppsScript()
+        ? makeUniqueLocalPhotoName(product.category, requestedPhotoName)
+        : requestedPhotoName;
+      let updatedTrace;
+      if (isAppsScript()) {
+        const savedTrace = await callAppsScript(
+          "finishTrace",
+          productId,
+          traceId,
+          finished,
+          photo,
+          photoName,
+          stockToggle.input.checked
+        );
+        updatedTrace = { ...trace, ...savedTrace, photo: "" };
+      } else {
+        updatedTrace = {
+          ...trace,
+          status: "finished",
+          finished,
+          outOfStock: stockToggle.input.checked,
+          photo: file ? photo : trace.photo,
+          photoName: file ? photoName : trace.photoName
+        };
+      }
       const updated = products.map(item => item.id === productId ? {
         ...item,
         traces: item.traces.map(entry => entry.id === traceId
-          ? { ...entry, status: "finished", finished, photo, photoName }
+          ? updatedTrace
           : entry)
       } : item);
-      await saveProducts(updated);
+      if (!isAppsScript()) await saveProducts(updated);
       products = updated;
       renderProducts();
       showHistory(productId);
-      showToast("Fin du lot enregistrée.");
+      showToast("Fin de la boîte enregistrée.");
     } catch (saveError) {
       showFormError(error, `Impossible d’enregistrer la fin du lot. ${saveError.message}`);
       submit.disabled = false;
-      submit.textContent = "Enregistrer la fin du lot";
+      submit.textContent = "Enregistrer la fin de la boîte";
     }
   });
   openModal();
@@ -461,34 +635,26 @@ function showFinishForm(productId, traceId) {
 function showTraceForm(productId) {
   const product = products.find(item => item.id === productId);
   elements.modalContent.replaceChildren();
-  elements.modalContent.append(heading(product, "Ajoutez une photo de l’étiquette et indiquez si le produit est terminé."));
+  elements.modalContent.append(heading(product, "Enregistrez une boîte terminée et indiquez s’il reste d’autres boîtes en stock."));
 
   const intro = document.createElement("p");
   intro.className = "form-intro";
-  intro.textContent = "Les dates de réception et d’ouverture restent notées sur l’étiquette. La photo est enregistrée sur cet appareil.";
+  intro.textContent = isAppsScript()
+    ? "Les dates de réception et d’ouverture restent notées sur l’étiquette. Une photo est obligatoire et sera enregistrée dans Google Drive."
+    : "Les dates de réception et d’ouverture restent notées sur l’étiquette. Une photo est obligatoire et sera enregistrée sur cet appareil.";
   elements.modalContent.append(intro);
 
   const form = document.createElement("form");
   form.className = "trace-form";
   form.noValidate = true;
-  const finishedToggle = document.createElement("label");
-  finishedToggle.className = "checkbox-field";
-  const finishedCheckbox = document.createElement("input");
-  finishedCheckbox.type = "checkbox";
-  finishedCheckbox.name = "isFinished";
-  finishedCheckbox.id = "trace-is-finished";
-  const finishedLabel = document.createElement("span");
-  finishedLabel.textContent = "Produit terminé";
-  finishedToggle.append(finishedCheckbox, finishedLabel);
-
-  const finishedField = makeDateField("Date de fin *", "finished", false);
-  finishedField.hidden = true;
+  const finishedField = makeDateField("Date de fin de cette boîte *", "finished", true);
   const hint = document.createElement("p");
   hint.className = "form-hint";
-  hint.textContent = "Uniquement si le produit est entièrement épuisé.";
+  hint.textContent = "La date est préremplie avec aujourd’hui et reste modifiable.";
   finishedField.append(hint);
+  const stockToggle = makeOutOfStockToggle(false);
 
-  const photoUpload = makePhotoUpload();
+  const photoUpload = makePhotoUpload(true);
 
   const error = document.createElement("p");
   error.className = "form-error";
@@ -509,22 +675,21 @@ function showTraceForm(productId) {
   submit.className = "primary-button";
   submit.textContent = "Enregistrer le suivi";
   footer.append(cancel, submit);
-  form.append(finishedToggle, finishedField, photoUpload.field, error, footer);
+  form.append(finishedField, stockToggle.field, photoUpload.field, error, footer);
   elements.modalContent.append(form);
 
-  finishedCheckbox.addEventListener("change", () => {
-    const isFinished = finishedCheckbox.checked;
-    finishedField.hidden = !isFinished;
-    finishedField.querySelector("input").required = isFinished;
-  });
   form.addEventListener("submit", async event => {
     event.preventDefault();
     error.hidden = true;
-    const status = finishedCheckbox.checked ? "finished" : "open";
-    const finished = form.elements.finished.value;
+    const status = "finished";
+    const finished = parseFrenchDate(form.elements.finished.value);
     const file = getSelectedPhoto();
-    if (status === "finished" && !finished) {
-      showFormError(error, "Indiquez la date de fin.");
+    if (!finished) {
+      showFormError(error, "Indiquez une date valide au format JJ/MM/AAAA.");
+      return;
+    }
+    if (!file) {
+      showFormError(error, "Ajoutez une photo de l’étiquette pour enregistrer ce suivi.");
       return;
     }
     if (file && (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > MAX_PHOTO_BYTES)) {
@@ -537,19 +702,35 @@ function showTraceForm(productId) {
     try {
       const photo = file ? await readFileAsDataUrl(file) : "";
       const savedAt = new Date();
+      const requestedPhotoName = file ? makePhotoFileName(product.name, file.type, savedAt) : "";
+      const newTrace = {
+        id: `trace-${Date.now()}`,
+        productId,
+        createdAt: savedAt.toISOString(),
+        recordedOn: localDateString(savedAt),
+        status,
+        finished,
+        outOfStock: stockToggle.input.checked,
+        photoName: file && !isAppsScript()
+          ? makeUniqueLocalPhotoName(product.category, requestedPhotoName)
+          : requestedPhotoName
+      };
+      let storedTrace;
+      if (isAppsScript()) {
+        storedTrace = await callAppsScript("addTrace", {
+          ...newTrace,
+          productName: product.name,
+          category: product.category,
+          photoDataUrl: photo
+        });
+      } else {
+        storedTrace = { ...newTrace, photo };
+      }
       const updated = products.map(item => item.id === productId ? {
         ...item,
-        traces: [...item.traces, {
-          id: `trace-${Date.now()}`,
-          createdAt: savedAt.toISOString(),
-          recordedOn: localDateString(savedAt),
-          status,
-          finished: status === "finished" ? finished : "",
-          photo,
-          photoName: file ? makePhotoFileName(product.name, file.type, savedAt) : ""
-        }]
+        traces: [...item.traces, storedTrace]
       } : item);
-      await saveProducts(updated);
+      if (!isAppsScript()) await saveProducts(updated);
       products = updated;
       renderProducts();
       showHistory(productId);
@@ -563,12 +744,12 @@ function showTraceForm(productId) {
   openModal();
 }
 
-function makePhotoUpload() {
+function makePhotoUpload(required = false) {
   const field = document.createElement("div");
   field.className = "field";
   const label = document.createElement("span");
   label.className = "upload-label";
-  label.textContent = "Photo de l’étiquette";
+  label.textContent = required ? "Photo de l’étiquette *" : "Photo de l’étiquette";
   const upload = document.createElement("div");
   upload.className = "upload-box";
   const icon = document.createElement("span");
@@ -633,13 +814,65 @@ function makeDateField(labelText, name, required) {
   const label = document.createElement("label");
   label.htmlFor = `trace-${name}`;
   label.textContent = labelText;
+  const dateControl = document.createElement("div");
+  dateControl.className = "date-input-control";
   const input = document.createElement("input");
   input.id = `trace-${name}`;
   input.name = name;
-  input.type = "date";
+  input.type = "text";
+  input.inputMode = "numeric";
+  input.placeholder = "JJ/MM/AAAA";
+  input.autocomplete = "off";
   input.required = required;
-  wrapper.append(label, input);
+  input.value = formatDate(localDateString());
+  const datePicker = document.createElement("input");
+  datePicker.type = "date";
+  datePicker.className = "date-picker-native";
+  datePicker.value = localDateString();
+  datePicker.setAttribute("aria-label", "Choisir une date dans le calendrier");
+  datePicker.tabIndex = -1;
+  input.addEventListener("input", () => {
+    datePicker.value = parseFrenchDate(input.value);
+  });
+  datePicker.addEventListener("change", () => {
+    if (datePicker.value) input.value = formatDate(datePicker.value);
+  });
+  const calendarButton = document.createElement("button");
+  calendarButton.type = "button";
+  calendarButton.className = "date-calendar-button";
+  calendarButton.setAttribute("aria-label", "Ouvrir le calendrier");
+  calendarButton.title = "Ouvrir le calendrier";
+  const calendarIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  calendarIcon.setAttribute("viewBox", "0 0 24 24");
+  calendarIcon.setAttribute("aria-hidden", "true");
+  const iconPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  iconPath.setAttribute("d", "M8 3v3m8-3v3M4 9h16M6 5h12a2 2 0 0 1 2 2v12H4V7a2 2 0 0 1 2-2Z");
+  calendarIcon.append(iconPath);
+  calendarButton.append(calendarIcon);
+  calendarButton.addEventListener("click", () => {
+    if (typeof datePicker.showPicker === "function") {
+      datePicker.showPicker();
+    } else {
+      datePicker.focus();
+      datePicker.click();
+    }
+  });
+  dateControl.append(input, calendarButton, datePicker);
+  wrapper.append(label, dateControl);
   return wrapper;
+}
+
+function makeOutOfStockToggle(checked) {
+  const field = document.createElement("label");
+  field.className = "checkbox-field";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.name = "outOfStock";
+  input.checked = Boolean(checked);
+  const text = document.createElement("span");
+  text.textContent = "Il ne reste aucune autre boîte en stock";
+  field.append(input, text);
+  return { field, input };
 }
 
 function showFormError(element, message) {
@@ -675,6 +908,25 @@ function showToast(message) {
 }
 
 elements.search.addEventListener("input", renderProducts);
+elements.dateFilter.addEventListener("change", () => {
+  selectedDateFilter = elements.dateFilter.value;
+  const isCustomDate = selectedDateFilter === "custom";
+  elements.customDateRange.hidden = !isCustomDate;
+  if (isCustomDate && !elements.customDateStart.value && !elements.customDateEnd.value) {
+    elements.customDateStart.value = localDateString();
+    elements.customDateEnd.value = localDateString();
+  }
+  updateDateRangeBounds();
+  renderProducts();
+});
+elements.customDateStart.addEventListener("change", () => {
+  updateDateRangeBounds();
+  renderProducts();
+});
+elements.customDateEnd.addEventListener("change", () => {
+  updateDateRangeBounds();
+  renderProducts();
+});
 elements.close.addEventListener("click", closeModal);
 elements.backdrop.addEventListener("click", event => {
   if (event.target === elements.backdrop) closeModal();
@@ -690,6 +942,14 @@ document.addEventListener("keydown", event => {
 async function initialize() {
   try {
     products = await loadProducts();
+    if (isAppsScript()) {
+      elements.storageStatus.textContent = "Synchronisé avec Google Drive et Sheets";
+      elements.spreadsheetLink.href = spreadsheetUrl;
+      elements.spreadsheetLink.hidden = false;
+    } else {
+      elements.storageStatus.textContent = "Enregistré sur cet appareil";
+      elements.spreadsheetLink.hidden = true;
+    }
     renderFilters();
     renderStatusFilters();
     renderProducts();
@@ -703,3 +963,8 @@ async function initialize() {
 }
 
 initialize();
+
+function updateDateRangeBounds() {
+  elements.customDateStart.max = elements.customDateEnd.value;
+  elements.customDateEnd.min = elements.customDateStart.value;
+}

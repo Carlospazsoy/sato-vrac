@@ -1,0 +1,1313 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f6f5ef">
+    <title>Vrac — Traçabilité des produits</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+:root {
+  color-scheme: light;
+  --ink: #1d2923;
+  --muted: #7d877f;
+  --green: #2f6048;
+  --green-dark: #224b37;
+  --green-light: #e8eee8;
+  --paper: #f6f5ef;
+  --white: #fffefa;
+  --line: #e9e9e0;
+  --serif: "Manrope", "DM Sans", sans-serif;
+  --sans: "DM Sans", sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input { font: inherit; }
+button { cursor: pointer; }
+.app-shell { max-width: 1440px; margin: 0 auto; padding: 0 7.3%; }
+
+.topbar {
+  height: 82px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(37, 61, 47, .09);
+}
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font: 800 24px var(--serif); letter-spacing: -1.5px; }
+.brand-mark { width: 31px; height: 31px; display: grid; place-items: center; border-radius: 10px 10px 10px 3px; background: var(--green); color: white; font: 800 18px var(--serif); letter-spacing: -1px; }
+.brand-period, .hero-period { color: #b7c8a9; }
+.topbar-note, .storage-note { display: flex; align-items: center; gap: 9px; color: #65736a; font-size: 12px; font-weight: 500; }
+.status-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #7d9d70; }
+
+.hero {
+  position: relative;
+  min-height: 300px;
+  margin-top: 37px;
+  padding: 46px 55px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #294d3a;
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.hero-copy, .hero-stats { position: relative; z-index: 1; }
+.eyebrow { margin: 0 0 13px; font-size: 10px; line-height: 1.4; font-weight: 700; letter-spacing: 1.65px; color: #8da78f; }
+.hero .eyebrow { color: #a9bea9; }
+h1, h2, h3, p { margin-top: 0; }
+h1 { margin-bottom: 11px; font: 700 clamp(38px, 5vw, 58px)/1.07 var(--serif); letter-spacing: -2.7px; }
+.hero-period { color: #c3d49e; }
+.hero-description { max-width: 340px; margin: 0; color: #d3ddd4; font-size: 14px; line-height: 1.7; }
+.hero-stats { display: flex; align-items: center; gap: 30px; margin-right: 9%; }
+.stat { min-width: 72px; display: flex; flex-direction: column; gap: 4px; }
+.stat strong { font: 600 32px var(--serif); letter-spacing: -1px; }
+.stat span { color: #c6d3c7; font-size: 11px; }
+.stat-divider { height: 38px; width: 1px; background: rgba(255,255,255,.2); }
+.hero-decoration { position: absolute; border: 1px solid rgba(222, 235, 213, .09); border-radius: 50%; }
+.decoration-one { width: 360px; height: 360px; right: -52px; top: -165px; }
+.decoration-two { width: 285px; height: 285px; right: -10px; top: -128px; }
+
+.catalog-section { padding: 57px 0 75px; }
+.section-heading { display: flex; align-items: end; justify-content: space-between; margin-bottom: 24px; }
+.section-heading .eyebrow { margin-bottom: 7px; color: #80907f; }
+h2 { margin: 0; font: 700 27px var(--serif); letter-spacing: -.8px; }
+.results-count { padding-bottom: 4px; color: var(--muted); font-size: 12px; }
+.toolbar { display: grid; grid-template-columns: minmax(230px, .75fr) minmax(0, 1.6fr); align-items: start; gap: 20px; margin-bottom: 25px; }
+.search-box { min-width: 230px; width: 100%; height: 45px; display: flex; align-items: center; gap: 11px; padding: 0 13px; border: 1px solid #e6e7dd; border-radius: 5px; background: var(--white); }
+.search-box:focus-within { border-color: #9bab99; box-shadow: 0 0 0 3px rgba(47, 96, 72, .08); }
+.search-box svg { width: 17px; height: 17px; fill: none; stroke: #849087; stroke-width: 1.7; }
+.search-box input { width: 100%; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 12px; }
+.search-box input::placeholder { color: #9aa198; }
+kbd { display: grid; min-width: 20px; height: 20px; place-items: center; border: 1px solid var(--line); border-radius: 3px; color: #a1a79f; font: 11px var(--sans); }
+.filter-stack { display: grid; gap: 8px; }
+.filter-group { display: flex; align-items: flex-start; gap: 8px; }
+.filter-caption { flex: 0 0 82px; margin-top: 9px; color: #89938a; font-size: 9px; font-weight: 700; letter-spacing: .55px; text-transform: uppercase; }
+.category-filters, .status-filters { display: flex; flex-wrap: wrap; gap: 7px; }
+.date-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.date-filter-select, .date-filter-input { min-height: 33px; padding: 0 10px; border: 1px solid #e1e5dd; border-radius: 4px; background: var(--white); color: #536157; font-size: 11px; }
+.date-range { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.date-range[hidden], .date-range-error[hidden] { display: none; }
+.date-range label { display: inline-flex; align-items: center; gap: 5px; color: #747f76; font-size: 11px; }
+.date-range-error { flex-basis: 100%; margin: 0; color: #a44238; font-size: 10px; }
+.filter-chip { min-height: 33px; padding: 0 12px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #747f76; font-size: 11px; transition: .18s ease; }
+.filter-chip:hover { background: #eeeee7; }
+.filter-chip.active { border-color: #cbd7ca; background: #e9efe8; color: #2d5a41; font-weight: 600; }
+
+.product-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; }
+.product-card { min-height: 151px; padding: 17px 18px 15px; border: 1px solid #ecece4; border-radius: 5px; background: var(--white); cursor: pointer; transition: transform .18s, box-shadow .18s, border-color .18s; }
+.product-card:hover { transform: translateY(-2px); border-color: #d9e2d7; box-shadow: 0 9px 22px rgba(42, 61, 47, .07); }
+.card-top { display: flex; justify-content: space-between; align-items: center; min-height: 19px; margin-bottom: 17px; }
+.card-category { color: #89938a; font-size: 9px; font-weight: 600; letter-spacing: .45px; text-transform: uppercase; }
+.card-arrow { color: #a3ada4; font-size: 16px; }
+.card-name { margin-bottom: 8px; font: 600 15px var(--serif); letter-spacing: -.25px; }
+.card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #8c958c; font-size: 10px; }
+.mini-dot { width: 6px; height: 6px; border-radius: 50%; background: #d0d5cc; }
+.mini-dot.active { background: #88a67e; }
+.empty-state { padding: 58px 20px; text-align: center; }
+.empty-state[hidden] { display: none; }
+.empty-icon { display: block; margin-bottom: 8px; color: #a8b2a7; font-size: 34px; }
+.empty-state h3 { margin-bottom: 6px; font: 600 17px var(--serif); }
+.empty-state p { margin: 0; color: var(--muted); font-size: 12px; }
+
+footer { min-height: 75px; display: flex; align-items: center; gap: 12px; border-top: 1px solid rgba(37, 61, 47, .1); color: #8a928a; font-size: 11px; }
+.footer-brand { color: var(--green); font: 800 16px var(--serif); letter-spacing: -1px; }
+.storage-note { margin-left: auto; font-size: 10px; }
+.storage-note a { color: var(--green); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.storage-note a[hidden] { display: none; }
+
+.modal-backdrop { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; overflow-y: auto; background: rgba(24, 35, 29, .46); backdrop-filter: blur(3px); }
+.modal-backdrop[hidden] { display: none; }
+.modal { position: relative; width: min(100%, 590px); max-height: min(88vh, 850px); overflow-y: auto; padding: 34px 38px 37px; border-radius: 7px; background: var(--white); box-shadow: 0 22px 80px rgba(15, 30, 20, .2); }
+.modal-close { position: absolute; top: 17px; right: 20px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: #f2f3ed; color: #617067; font-size: 22px; line-height: 1; }
+.modal-close:hover { background: #e7ece5; }
+.modal-heading { padding-right: 28px; }
+.modal-heading .eyebrow { margin-bottom: 8px; }
+.modal-heading h2 { margin-bottom: 8px; font-size: 25px; }
+.modal-subtitle { margin: 0; color: var(--muted); font-size: 12px; }
+.modal-actions { margin: 22px 0 26px; }
+.primary-button { min-height: 41px; padding: 0 16px; border: 0; border-radius: 4px; background: var(--green); color: white; font-size: 12px; font-weight: 600; transition: background .15s; }
+.primary-button:hover { background: var(--green-dark); }
+.secondary-button { min-height: 38px; padding: 0 15px; border: 1px solid #dfe4dc; border-radius: 4px; background: transparent; color: #526358; font-size: 12px; font-weight: 600; }
+.history-title { margin: 0 0 14px; padding-top: 20px; border-top: 1px solid var(--line); font: 600 14px var(--serif); }
+.history-list { display: grid; gap: 11px; }
+.history-item { padding: 14px; border: 1px solid #ebede7; border-radius: 5px; background: #fff; }
+.history-item-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 11px; }
+.history-item-top strong { font: 600 12px var(--serif); }
+.history-state { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.finish-button { min-height: 32px; margin-top: 12px; font-size: 10px; }
+.status-pill { padding: 5px 8px; border-radius: 20px; background: #edf2eb; color: #54724f; font-size: 9px; font-weight: 600; white-space: nowrap; }
+.status-pill.finished { background: #f0eee7; color: #79704f; }
+.status-pill.stock-pill { background: #edf2eb; color: #54724f; }
+.status-pill.stock-pill.out-of-stock { background: #f0eee7; color: #79704f; }
+.history-dates { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
+.history-date span { display: block; margin-bottom: 4px; color: #929a91; font-size: 9px; }
+.history-date strong { font-size: 10px; font-weight: 500; }
+.history-photo { display: block; max-width: 100%; max-height: 220px; margin-top: 13px; border-radius: 3px; object-fit: contain; object-position: left; }
+.photo-preview-status { margin: 13px 0 0; color: var(--muted); font-size: 11px; }
+.download-photo { display: inline-block; margin-top: 8px; color: #41694d; font-size: 10px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.delete-photo { display: block; margin-top: 9px; padding: 0; border: 0; background: transparent; color: #a34a3e; font: 600 10px var(--sans); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.delete-photo:hover { color: #7d332c; }
+.no-history { padding: 18px; border-radius: 4px; background: #f6f6f1; color: #788278; font-size: 12px; text-align: center; }
+
+.form-intro { margin: 0 0 21px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.trace-form { display: grid; gap: 15px; }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
+.field { display: grid; gap: 7px; }
+.field label, .upload-label { color: #58665b; font-size: 11px; font-weight: 600; }
+.field input, .field select { width: 100%; height: 40px; padding: 0 11px; border: 1px solid #e1e5dd; border-radius: 4px; outline: 0; background: #fff; color: var(--ink); font-size: 12px; }
+.field input:focus, .field select:focus { border-color: #91a58f; box-shadow: 0 0 0 3px rgba(47,96,72,.07); }
+.date-input-control { position: relative; }
+.date-input-control > input[type="text"] { padding-right: 48px; }
+.date-picker-native { position: absolute; top: 0; right: 0; width: 1px !important; height: 1px !important; padding: 0 !important; opacity: 0; pointer-events: none; }
+.date-calendar-button { position: absolute; top: 1px; right: 1px; display: grid; width: 38px; height: 38px; place-items: center; border: 0; border-left: 1px solid #e1e5dd; border-radius: 0 4px 4px 0; background: #fff; color: #65766a; }
+.date-calendar-button:hover { background: #f3f6f1; color: var(--green); }
+.date-calendar-button:focus-visible { outline: 2px solid rgba(47,96,72,.35); outline-offset: -3px; }
+.date-calendar-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.checkbox-field { display: inline-flex; align-items: center; gap: 9px; width: fit-content; color: #58665b; font-size: 12px; font-weight: 600; cursor: pointer; }
+.checkbox-field input { width: 16px; height: 16px; margin: 0; accent-color: var(--green); }
+.checkbox-field:focus-within { outline: 2px solid rgba(47,96,72,.25); outline-offset: 3px; }
+.form-hint { margin: -7px 0 0; color: #8b948b; font-size: 10px; }
+.upload-box { display: flex; align-items: center; gap: 12px; padding: 13px; border: 1px dashed #cfd8ce; border-radius: 4px; background: #fbfcf8; }
+.upload-icon { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border-radius: 50%; background: #edf2eb; color: #507154; font-size: 17px; }
+.upload-copy { flex: 1; min-width: 0; }
+.upload-copy strong { display: block; margin-bottom: 3px; color: #526156; font-size: 11px; font-weight: 600; }
+.upload-copy span { display: block; overflow: hidden; color: #919a91; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.upload-input { width: 1px; height: 1px; position: absolute; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+.upload-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.upload-button { display: inline-flex; min-height: 31px; align-items: center; padding: 0 9px; border: 1px solid #e1e6de; border-radius: 3px; background: white; color: #506253; font-size: 10px; font-weight: 600; cursor: pointer; }
+.upload-button:hover { background: #f1f5ee; }
+.form-error { margin: 0; color: #a44238; font-size: 11px; }
+.form-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 5px; }
+.form-footer .primary-button { min-width: 150px; }
+.toast { position: fixed; z-index: 10; right: 26px; bottom: 23px; max-width: calc(100vw - 40px); padding: 12px 16px; transform: translateY(15px); opacity: 0; border-radius: 4px; background: #263d30; color: white; font-size: 12px; pointer-events: none; transition: .2s ease; }
+.toast.visible { transform: translateY(0); opacity: 1; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+@media (max-width: 1050px) {
+  .app-shell { padding: 0 5%; }
+  .toolbar { grid-template-columns: 1fr; gap: 12px; }
+  .search-box { width: min(100%, 430px); }
+  .product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .app-shell { padding: 0 20px; }
+  .topbar { height: 68px; }
+  .topbar-note { font-size: 10px; }
+  .hero { min-height: 300px; margin-top: 22px; padding: 32px 25px; align-items: flex-start; flex-direction: column; justify-content: center; gap: 25px; }
+  .hero-stats { gap: 20px; margin-right: 0; }
+  .stat strong { font-size: 25px; }
+  .stat-divider { height: 32px; }
+  .catalog-section { padding: 42px 0 54px; }
+  .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .product-card { min-height: 145px; padding: 14px 13px; }
+  .card-name { font-size: 13px; }
+  .category-filters { gap: 3px; }
+  .filter-chip { padding: 0 9px; font-size: 10px; }
+  footer { flex-wrap: wrap; padding: 17px 0; }
+  footer > span:nth-child(2) { flex: 1; }
+  .storage-note { width: 100%; margin-left: 0; }
+}
+@media (max-width: 430px) {
+  .app-shell { padding: 0 15px; }
+  .topbar-note { max-width: 155px; }
+  .product-grid { grid-template-columns: 1fr 1fr; }
+  .product-card { min-height: 150px; }
+  .modal-backdrop { padding: 10px; }
+  .modal { padding: 31px 19px 24px; }
+  .form-row { grid-template-columns: 1fr; gap: 15px; }
+  .history-dates { gap: 5px; }
+  .history-date strong { font-size: 9px; }
+  .upload-box { flex-wrap: wrap; }
+  .upload-actions { width: 100%; margin-left: 46px; }
+}
+
+    </style>
+
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Vrac, accueil">
+          <span class="brand-mark" aria-hidden="true">v.</span>
+          <span>vrac<span class="brand-period">.</span></span>
+        </a>
+        <div class="topbar-note"><span class="status-dot"></span> Espace personnel</div>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">SUIVI DES PRODUITS EN VRAC</p>
+            <h1>Tout sous<br>contrôle<span class="hero-period">.</span></h1>
+            <p class="hero-description">Suivez chaque produit de sa réception jusqu’à la dernière cuillerée.</p>
+          </div>
+          <div class="hero-stats" aria-label="Résumé du catalogue">
+            <div class="stat"><strong id="product-count">20</strong><span>produits</span></div>
+            <div class="stat-divider"></div>
+            <div class="stat"><strong id="out-of-stock-count">0</strong><span>produits sans stock</span></div>
+          </div>
+          <span class="hero-decoration decoration-one" aria-hidden="true"></span>
+          <span class="hero-decoration decoration-two" aria-hidden="true"></span>
+        </section>
+
+        <section class="catalog-section" aria-labelledby="catalog-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">VOTRE ÉPICERIE</p>
+              <h2 id="catalog-title">Produits</h2>
+            </div>
+            <span class="results-count" id="results-count"></span>
+          </div>
+
+          <div class="toolbar">
+            <label class="search-box">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.2 4.2"></path></svg>
+              <span class="sr-only">Rechercher des produits</span>
+              <input id="search-input" type="search" placeholder="Rechercher un produit…" autocomplete="off">
+              <kbd>/</kbd>
+            </label>
+            <div class="filter-stack">
+              <div class="filter-group">
+                <span class="filter-caption">Catégories</span>
+                <div class="category-filters" id="category-filters" aria-label="Filtrer par catégorie"></div>
+              </div>
+              <div class="filter-group">
+                <span class="filter-caption">Disponibilité</span>
+                <div class="status-filters" id="status-filters" aria-label="Filtrer par disponibilité"></div>
+              </div>
+              <div class="filter-group">
+                <label class="filter-caption" for="date-filter">Date du suivi</label>
+                <div class="date-filters">
+                  <select class="date-filter-select" id="date-filter" aria-label="Filtrer par date du suivi">
+                    <option value="all">Toutes les dates</option>
+                    <option value="last-week">Dernière semaine</option>
+                    <option value="custom">Période personnalisée</option>
+                  </select>
+                  <div class="date-range" id="custom-date-range" hidden>
+                    <label for="custom-date-start">Du
+                      <input class="date-filter-input" id="custom-date-start" type="date">
+                    </label>
+                    <label for="custom-date-end">Au
+                      <input class="date-filter-input" id="custom-date-end" type="date">
+                    </label>
+                  </div>
+                  <p class="date-range-error" id="date-range-error" role="alert" hidden>La date de début doit être antérieure ou égale à la date de fin.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="product-grid" id="product-grid" aria-live="polite"></div>
+          <div class="empty-state" id="empty-state" hidden>
+            <span class="empty-icon" aria-hidden="true">⌕</span>
+            <h3>Aucun produit trouvé</h3>
+            <p>Essayez un autre nom ou modifiez les filtres.</p>
+          </div>
+        </section>
+      </main>
+
+      <footer>
+        <span class="footer-brand">vrac<span class="brand-period">.</span></span>
+        <span>L’historique de chaque produit, toujours à portée de main.</span>
+        <span class="storage-note">
+          <span class="status-dot"></span>
+          <span id="storage-status">Enregistré sur cet appareil</span>
+          <a id="spreadsheet-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Ouvrir Google Sheets</a>
+        </span>
+      </footer>
+    </div>
+
+    <div class="modal-backdrop" id="modal-backdrop" hidden>
+      <section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <button class="modal-close" id="modal-close" type="button" aria-label="Fermer">×</button>
+        <div id="modal-content"></div>
+      </section>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script>
+const CATEGORIES = [
+  "Fruits secs",
+  "Flocons / Muesli / Krounchy",
+  "Biscuits / Chocolat / Sucre",
+  "Graines / Légumineuses"
+];
+
+const SEED_PRODUCTS = [
+  ["Fruits secs", "Amandes complètes"],
+  ["Fruits secs", "Noisettes grillées"],
+  ["Fruits secs", "Noix de cajou"],
+  ["Fruits secs", "Raisins secs"],
+  ["Fruits secs", "Abricots secs"],
+  ["Flocons / Muesli / Krounchy", "Flocons d'avoine"],
+  ["Flocons / Muesli / Krounchy", "Muesli fruits rouges"],
+  ["Flocons / Muesli / Krounchy", "Krounchy chocolat"],
+  ["Flocons / Muesli / Krounchy", "Granola noisette"],
+  ["Flocons / Muesli / Krounchy", "Flocons de sarrasin"],
+  ["Biscuits / Chocolat / Sucre", "Pépites chocolat noir"],
+  ["Biscuits / Chocolat / Sucre", "Bonbons au miel"],
+  ["Biscuits / Chocolat / Sucre", "Sucre de canne"],
+  ["Biscuits / Chocolat / Sucre", "Biscuits spéculoos"],
+  ["Biscuits / Chocolat / Sucre", "Chocolat au lait en pistoles"],
+  ["Graines / Légumineuses", "Lentilles corail"],
+  ["Graines / Légumineuses", "Pois chiches"],
+  ["Graines / Légumineuses", "Graines de chia"],
+  ["Graines / Légumineuses", "Graines de courge"],
+  ["Graines / Légumineuses", "Haricots rouges"]
+].map(([category, name], index) => ({
+  id: `product-${index + 1}`,
+  category,
+  name,
+  traces: []
+}));
+
+const DB_NAME = "vrac-tracabilite";
+const STORE_NAME = "appState";
+const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+const MAX_CLOUD_PHOTO_PREVIEWS = 3;
+let products = [];
+let selectedCategory = "all";
+let selectedStatus = "all";
+let selectedDateFilter = "all";
+let toastTimer;
+let spreadsheetUrl = "";
+
+const elements = {
+  productCount: document.querySelector("#product-count"),
+  outOfStockCount: document.querySelector("#out-of-stock-count"),
+  resultsCount: document.querySelector("#results-count"),
+  filters: document.querySelector("#category-filters"),
+  statusFilters: document.querySelector("#status-filters"),
+  dateFilter: document.querySelector("#date-filter"),
+  customDateRange: document.querySelector("#custom-date-range"),
+  customDateStart: document.querySelector("#custom-date-start"),
+  customDateEnd: document.querySelector("#custom-date-end"),
+  dateRangeError: document.querySelector("#date-range-error"),
+  grid: document.querySelector("#product-grid"),
+  emptyState: document.querySelector("#empty-state"),
+  search: document.querySelector("#search-input"),
+  backdrop: document.querySelector("#modal-backdrop"),
+  modal: document.querySelector("#modal"),
+  modalContent: document.querySelector("#modal-content"),
+  close: document.querySelector("#modal-close"),
+  toast: document.querySelector("#toast"),
+  storageStatus: document.querySelector("#storage-status"),
+  spreadsheetLink: document.querySelector("#spreadsheet-link")
+};
+
+function isAppsScript() {
+  return typeof google !== "undefined" && Boolean(google.script && google.script.run);
+}
+
+function callAppsScript(functionName, ...args) {
+  return new Promise((resolve, reject) => {
+    const runner = google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(error => reject(new Error(error.message || "Erreur Google Apps Script.")));
+    runner[functionName](...args);
+  });
+}
+
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(STORE_NAME);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("Impossible d’ouvrir la base de données."));
+  });
+}
+
+async function loadProducts() {
+  if (isAppsScript()) {
+    const cloudData = await callAppsScript("getCloudData");
+    spreadsheetUrl = cloudData.spreadsheetUrl;
+    return SEED_PRODUCTS.map(product => ({
+      ...product,
+      traces: cloudData.traces.filter(trace => trace.productId === product.id)
+    }));
+  }
+
+  const db = await openDatabase();
+  let stored;
+  try {
+    stored = await new Promise((resolve, reject) => {
+      const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get("products");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Impossible de lire les produits."));
+    });
+  } finally {
+    db.close();
+  }
+  if (!stored) {
+    await saveProducts(SEED_PRODUCTS);
+    return SEED_PRODUCTS.map(product => ({ ...product, traces: [] }));
+  }
+  const migrated = normalizeProducts(stored);
+  if (migrated.changed) await saveProducts(migrated.products);
+  return migrated.products;
+}
+
+async function saveProducts(nextProducts) {
+  const db = await openDatabase();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, "readwrite");
+      transaction.objectStore(STORE_NAME).put(nextProducts, "products");
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error("Impossible d’enregistrer les modifications."));
+      transaction.onabort = () => reject(transaction.error || new Error("Impossible d’enregistrer les modifications."));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+function renderFilters() {
+  elements.filters.replaceChildren();
+  [["Toutes les catégories", "all"], ...CATEGORIES.map(category => [category, category])].forEach(([label, category]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `filter-chip${selectedCategory === category ? " active" : ""}`;
+    button.textContent = label;
+    button.setAttribute("aria-pressed", String(selectedCategory === category));
+    button.addEventListener("click", () => {
+      selectedCategory = category;
+      renderFilters();
+      renderProducts();
+    });
+    elements.filters.append(button);
+  });
+}
+
+function renderStatusFilters() {
+  const statuses = [
+    ["Tous les produits", "all"],
+    ["Sans stock", "outOfStock"]
+  ];
+  elements.statusFilters.replaceChildren();
+  statuses.forEach(([label, status]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `filter-chip${selectedStatus === status ? " active" : ""}`;
+    button.textContent = label;
+    button.setAttribute("aria-pressed", String(selectedStatus === status));
+    button.addEventListener("click", () => {
+      selectedStatus = status;
+      renderStatusFilters();
+      renderProducts();
+    });
+    elements.statusFilters.append(button);
+  });
+}
+
+function latestTrace(product) {
+  return product.traces.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+}
+
+function formatDate(value) {
+  if (!value) return "—";
+  const [year, month, day] = value.split("-");
+  return `${day}/${month}/${year}`;
+}
+
+function parseFrenchDate(value) {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value.trim());
+  if (!match) return "";
+
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  if (year < 1000 || month < 1 || month > 12) return "";
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (day < 1 || day > lastDay) return "";
+
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function localDateString(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function photoWasSavedToday(trace) {
+  return photoDateFromName(trace.photoName) === localDateString();
+}
+
+function photoDateFromName(photoName) {
+  const legacyMatch = /^(\d{4}-\d{2}-\d{2})_/.exec(photoName || "");
+  if (legacyMatch) return legacyMatch[1];
+  const currentMatch = /_(\d{4}-\d{2}-\d{2})(?:_\d{6})?(?: \(\d+\))?\.(?:jpg|png|webp)$/.exec(photoName || "");
+  return currentMatch ? currentMatch[1] : "";
+}
+
+function traceHasPhoto(trace) {
+  return Boolean(trace.photo || trace.drivePhotoId);
+}
+
+function makePhotoFileName(productName, mimeType, date = new Date()) {
+  const productPart = productName.normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
+  const extension = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[mimeType];
+  return `${productPart}_${localDateString(date)}.${extension}`;
+}
+
+function makeUniqueLocalPhotoName(category, photoName) {
+  const existingNames = new Set();
+  products.forEach(product => {
+    if (product.category === category) {
+      product.traces.forEach(trace => {
+        if (trace.photoName) existingNames.add(trace.photoName);
+      });
+    }
+  });
+
+  const extensionIndex = photoName.lastIndexOf(".");
+  const baseName = photoName.slice(0, extensionIndex);
+  const extension = photoName.slice(extensionIndex);
+  let candidate = photoName;
+  let suffix = 1;
+  while (existingNames.has(candidate)) {
+    candidate = `${baseName} (${suffix})${extension}`;
+    suffix += 1;
+  }
+  return candidate;
+}
+
+function normalizeProducts(storedProducts) {
+  let changed = false;
+  const migratedProducts = storedProducts.map(product => ({
+    ...product,
+    traces: (product.traces || []).map((trace, index) => {
+      const createdAt = trace.createdAt || (trace.received ? `${trace.received}T12:00:00` : new Date().toISOString());
+      const recordedOn = trace.recordedOn || trace.received || createdAt.slice(0, 10);
+      const photoType = trace.photo?.match(/^data:(image\/[^;,]+)/)?.[1] || "image/jpeg";
+      const photoName = trace.photoName || (trace.photo
+        ? makePhotoFileName(product.name, photoType, new Date(`${recordedOn}T12:00:00`))
+        : "");
+      const status = trace.status || (trace.finished ? "finished" : "open");
+      if (trace.received || trace.opened || !trace.createdAt || !trace.recordedOn
+        || typeof trace.outOfStock !== "boolean" || (trace.photo && !trace.photoName)) {
+        changed = true;
+      }
+      return {
+        id: trace.id || `trace-${product.id}-${index}`,
+        createdAt,
+        recordedOn,
+        status,
+        finished: trace.finished || "",
+        outOfStock: typeof trace.outOfStock === "boolean" ? trace.outOfStock : status === "finished",
+        photo: trace.photo || "",
+        photoName
+      };
+    })
+  }));
+  return { products: migratedProducts, changed };
+}
+
+function renderProducts() {
+  const query = elements.search.value.trim().toLocaleLowerCase("fr");
+  const today = localDateString();
+  const weekStartDate = new Date();
+  weekStartDate.setDate(weekStartDate.getDate() - 6);
+  const weekStart = localDateString(weekStartDate);
+  const customDateStart = elements.customDateStart.value;
+  const customDateEnd = elements.customDateEnd.value;
+  const invalidDateRange = selectedDateFilter === "custom"
+    && customDateStart
+    && customDateEnd
+    && customDateStart > customDateEnd;
+  elements.dateRangeError.hidden = !invalidDateRange;
+  const filtered = products.filter(product => {
+    const trace = latestTrace(product);
+    const matchesText = product.name.toLocaleLowerCase("fr").includes(query);
+    const matchesCategory = selectedCategory === "all" || product.category === selectedCategory;
+    const matchesStatus = selectedStatus === "all"
+      || (selectedStatus === "outOfStock" && Boolean(trace?.outOfStock));
+    const matchesDate = selectedDateFilter === "all" || product.traces.some(entry => {
+      if (!entry.recordedOn) return false;
+      if (selectedDateFilter === "last-week") return entry.recordedOn >= weekStart && entry.recordedOn <= today;
+      return Boolean(customDateStart && customDateEnd && !invalidDateRange
+        && entry.recordedOn >= customDateStart && entry.recordedOn <= customDateEnd);
+    });
+    return matchesText && matchesCategory && matchesStatus && matchesDate;
+  });
+
+  elements.grid.replaceChildren();
+  filtered.forEach(product => {
+    const trace = latestTrace(product);
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "product-card";
+    card.setAttribute("aria-label", `${product.name}, ${trace ? trace.outOfStock ? "aucun stock" : "en stock" : "aucune traçabilité"}`);
+
+    const top = document.createElement("span");
+    top.className = "card-top";
+    const category = document.createElement("span");
+    category.className = "card-category";
+    category.textContent = product.category;
+    const arrow = document.createElement("span");
+    arrow.className = "card-arrow";
+    arrow.setAttribute("aria-hidden", "true");
+    arrow.textContent = "↗";
+    top.append(category, arrow);
+
+    const name = document.createElement("span");
+    name.className = "card-name";
+    name.textContent = product.name;
+    const meta = document.createElement("span");
+    meta.className = "card-meta";
+    const dot = document.createElement("span");
+    dot.className = `mini-dot${trace && !trace.outOfStock ? " active" : ""}`;
+    const status = document.createElement("span");
+    status.textContent = trace
+      ? `${trace.outOfStock ? "Sans stock" : "En stock"} · boîte terminée le ${formatDate(trace.finished || trace.recordedOn)}`
+      : "Aucune traçabilité";
+    meta.append(dot, status);
+    card.append(top, name, meta);
+    card.addEventListener("click", () => showHistory(product.id));
+    elements.grid.append(card);
+  });
+
+  elements.productCount.textContent = String(products.length);
+  elements.outOfStockCount.textContent = String(products.filter(product => latestTrace(product)?.outOfStock).length);
+  elements.resultsCount.textContent = `${filtered.length} ${filtered.length === 1 ? "produit" : "produits"}`;
+  elements.emptyState.hidden = filtered.length !== 0;
+}
+
+function heading(product, subtitle) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "modal-heading";
+  const eyebrow = document.createElement("p");
+  eyebrow.className = "eyebrow";
+  eyebrow.textContent = product.category;
+  const title = document.createElement("h2");
+  title.id = "modal-title";
+  title.textContent = product.name;
+  const description = document.createElement("p");
+  description.className = "modal-subtitle";
+  description.textContent = subtitle;
+  wrapper.append(eyebrow, title, description);
+  return wrapper;
+}
+
+function showHistory(productId) {
+  const product = products.find(item => item.id === productId);
+  elements.modalContent.replaceChildren();
+  elements.modalContent.append(heading(product, `${product.traces.length} ${product.traces.length === 1 ? "entrée" : "entrées"} de traçabilité`));
+
+  const actions = document.createElement("div");
+  actions.className = "modal-actions";
+  const addButton = document.createElement("button");
+  addButton.type = "button";
+  addButton.className = "primary-button";
+  addButton.textContent = "+  Ajouter une traçabilité";
+  addButton.addEventListener("click", () => showTraceForm(productId));
+  actions.append(addButton);
+  elements.modalContent.append(actions);
+
+  const historyTitle = document.createElement("h3");
+  historyTitle.className = "history-title";
+  historyTitle.textContent = "Historique";
+  elements.modalContent.append(historyTitle);
+
+  const history = document.createElement("div");
+  history.className = "history-list";
+  const traces = product.traces.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  let cloudPreviewCount = 0;
+  if (!traces.length) {
+    const empty = document.createElement("div");
+    empty.className = "no-history";
+    empty.textContent = "Aucun historique pour le moment. Ajoutez la première fiche de traçabilité de ce produit.";
+    history.append(empty);
+  }
+  traces.forEach(trace => {
+    const item = document.createElement("article");
+    item.className = "history-item";
+    const top = document.createElement("div");
+    top.className = "history-item-top";
+    const title = document.createElement("strong");
+    title.textContent = `Suivi du ${formatDate(trace.recordedOn)}`;
+    const badge = document.createElement("span");
+    badge.className = `status-pill${trace.status === "finished" ? " finished" : ""}`;
+    badge.textContent = trace.status === "finished" ? "Boîte terminée" : "Boîte en cours";
+    const stockState = document.createElement("span");
+    stockState.className = `status-pill stock-pill${trace.outOfStock ? " out-of-stock" : ""}`;
+    stockState.textContent = trace.outOfStock ? "Plus de boîtes en stock" : "Boîtes encore en stock";
+    const states = document.createElement("span");
+    states.className = "history-state";
+    states.append(badge, stockState);
+    top.append(title, states);
+    const dates = document.createElement("div");
+    dates.className = "history-dates";
+    [["Suivi", trace.recordedOn], ["Date de fin", trace.finished]].forEach(([label, date]) => {
+      const cell = document.createElement("div");
+      cell.className = "history-date";
+      const caption = document.createElement("span");
+      caption.textContent = label;
+      const value = document.createElement("strong");
+      value.textContent = formatDate(date);
+      cell.append(caption, value);
+      dates.append(cell);
+    });
+    item.append(top, dates);
+    if (trace.status === "open") {
+      const finishButton = document.createElement("button");
+      finishButton.type = "button";
+      finishButton.className = "secondary-button finish-button";
+      finishButton.textContent = "Marquer la boîte comme terminée";
+      finishButton.addEventListener("click", () => showFinishForm(product.id, trace.id));
+      item.append(finishButton);
+    }
+    if (traceHasPhoto(trace)) {
+      const image = document.createElement("img");
+      image.className = "history-photo";
+      image.alt = `Étiquette de traçabilité de ${product.name}`;
+      if (trace.photo) {
+        image.src = trace.photo;
+        item.append(image);
+      } else if (isAppsScript()) {
+        const previewStatus = document.createElement("p");
+        previewStatus.className = "photo-preview-status";
+        previewStatus.setAttribute("role", "status");
+        if (cloudPreviewCount < MAX_CLOUD_PHOTO_PREVIEWS) {
+          cloudPreviewCount += 1;
+          previewStatus.textContent = "Chargement de l’aperçu…";
+          item.append(previewStatus, image);
+          callAppsScript("getTracePhotoData", trace.id).then(photoData => {
+            image.src = photoData;
+            previewStatus.remove();
+          }).catch(error => {
+            image.hidden = true;
+            previewStatus.textContent = `Aperçu indisponible : ${error.message}`;
+          });
+        } else {
+          previewStatus.textContent = "Aperçu non chargé (limite de 3 photos par produit).";
+          item.append(previewStatus);
+        }
+      }
+      const photoName = document.createElement("a");
+      photoName.className = "download-photo";
+      photoName.textContent = trace.photoName;
+      if (trace.photo) {
+        photoName.href = trace.photo;
+        photoName.download = trace.photoName;
+      } else {
+        photoName.href = trace.drivePhotoUrl;
+        photoName.target = "_blank";
+        photoName.rel = "noopener noreferrer";
+        photoName.textContent = `${trace.photoName} · Ouvrir dans Google Drive`;
+      }
+      item.append(photoName);
+      if (photoWasSavedToday(trace)) {
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "delete-photo";
+        deleteButton.textContent = "Supprimer la photo";
+        deleteButton.addEventListener("click", () => deleteTracePhoto(product.id, trace.id));
+        item.append(deleteButton);
+      }
+    }
+    history.append(item);
+  });
+  elements.modalContent.append(history);
+  openModal();
+}
+
+async function deleteTracePhoto(productId, traceId) {
+  const product = products.find(item => item.id === productId);
+  const trace = product?.traces.find(item => item.id === traceId);
+  if (!traceHasPhoto(trace || {})) {
+    showToast("Cette photo n’est plus disponible.");
+    return;
+  }
+  if (!photoWasSavedToday(trace)) {
+    showToast("Seules les photos enregistrées aujourd’hui peuvent être supprimées.");
+    return;
+  }
+  if (!window.confirm("Supprimer cette photo ? Cette action est définitive.")) return;
+
+  const updated = products.map(item => item.id === productId ? {
+    ...item,
+    traces: item.traces.map(entry => entry.id === traceId
+      ? { ...entry, photo: "", photoName: "", drivePhotoId: "", drivePhotoUrl: "" }
+      : entry)
+  } : item);
+  try {
+    if (isAppsScript()) {
+      await callAppsScript("deleteTracePhoto", traceId, localDateString());
+    } else {
+      await saveProducts(updated);
+    }
+    products = updated;
+    showHistory(productId);
+    showToast("Photo supprimée.");
+  } catch (error) {
+    showToast(`Impossible de supprimer la photo. ${error.message}`);
+  }
+}
+
+function showFinishForm(productId, traceId) {
+  const product = products.find(item => item.id === productId);
+  const trace = product.traces.find(item => item.id === traceId);
+  elements.modalContent.replaceChildren();
+  elements.modalContent.append(heading(product, `Terminez la boîte suivie depuis le ${formatDate(trace.recordedOn)}.`));
+
+  const intro = document.createElement("p");
+  intro.className = "form-intro";
+  intro.textContent = traceHasPhoto(trace)
+    ? "Indiquez quand cette boîte a été terminée et si d’autres boîtes restent en stock. Vous pouvez remplacer la photo de l’étiquette."
+    : "Indiquez quand cette boîte a été terminée, ajoutez une photo de l’étiquette et précisez s’il reste d’autres boîtes en stock.";
+  elements.modalContent.append(intro);
+
+  const form = document.createElement("form");
+  form.className = "trace-form";
+  form.noValidate = true;
+  const finishedField = makeDateField("Date de fin *", "finished", true);
+  const stockToggle = makeOutOfStockToggle(trace.outOfStock);
+  const photoUpload = makePhotoUpload(!traceHasPhoto(trace));
+  const error = document.createElement("p");
+  error.className = "form-error";
+  error.hidden = true;
+  error.setAttribute("role", "alert");
+  const getSelectedPhoto = bindPhotoSelection(photoUpload, product.name, () => {
+    error.hidden = true;
+  });
+  const footer = document.createElement("div");
+  footer.className = "form-footer";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary-button";
+  cancel.textContent = "Retour à l’historique";
+  cancel.addEventListener("click", () => showHistory(productId));
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "primary-button";
+  submit.textContent = "Enregistrer la fin de la boîte";
+  footer.append(cancel, submit);
+  form.append(finishedField, stockToggle.field, photoUpload.field, error, footer);
+  elements.modalContent.append(form);
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    error.hidden = true;
+    const finished = parseFrenchDate(form.elements.finished.value);
+    const file = getSelectedPhoto();
+    if (!finished) {
+      showFormError(error, "Indiquez une date valide au format JJ/MM/AAAA.");
+      return;
+    }
+    if (!file && !traceHasPhoto(trace)) {
+      showFormError(error, "Ajoutez une photo de l’étiquette pour terminer cette boîte.");
+      return;
+    }
+    if (file && (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > MAX_PHOTO_BYTES)) {
+      showFormError(error, "Choisissez une image JPG, PNG ou WEBP de 8 Mo maximum.");
+      return;
+    }
+
+    submit.disabled = true;
+    submit.textContent = "Enregistrement…";
+    try {
+      const photo = file ? await readFileAsDataUrl(file) : "";
+      const requestedPhotoName = file ? makePhotoFileName(product.name, file.type) : "";
+      const photoName = file && !isAppsScript()
+        ? makeUniqueLocalPhotoName(product.category, requestedPhotoName)
+        : requestedPhotoName;
+      let updatedTrace;
+      if (isAppsScript()) {
+        const savedTrace = await callAppsScript(
+          "finishTrace",
+          productId,
+          traceId,
+          finished,
+          photo,
+          photoName,
+          stockToggle.input.checked
+        );
+        updatedTrace = { ...trace, ...savedTrace, photo: "" };
+      } else {
+        updatedTrace = {
+          ...trace,
+          status: "finished",
+          finished,
+          outOfStock: stockToggle.input.checked,
+          photo: file ? photo : trace.photo,
+          photoName: file ? photoName : trace.photoName
+        };
+      }
+      const updated = products.map(item => item.id === productId ? {
+        ...item,
+        traces: item.traces.map(entry => entry.id === traceId
+          ? updatedTrace
+          : entry)
+      } : item);
+      if (!isAppsScript()) await saveProducts(updated);
+      products = updated;
+      renderProducts();
+      showHistory(productId);
+      showToast("Fin de la boîte enregistrée.");
+    } catch (saveError) {
+      showFormError(error, `Impossible d’enregistrer la fin du lot. ${saveError.message}`);
+      submit.disabled = false;
+      submit.textContent = "Enregistrer la fin de la boîte";
+    }
+  });
+  openModal();
+}
+
+function showTraceForm(productId) {
+  const product = products.find(item => item.id === productId);
+  elements.modalContent.replaceChildren();
+  elements.modalContent.append(heading(product, "Enregistrez une boîte terminée et indiquez s’il reste d’autres boîtes en stock."));
+
+  const intro = document.createElement("p");
+  intro.className = "form-intro";
+  intro.textContent = isAppsScript()
+    ? "Les dates de réception et d’ouverture restent notées sur l’étiquette. Une photo est obligatoire et sera enregistrée dans Google Drive."
+    : "Les dates de réception et d’ouverture restent notées sur l’étiquette. Une photo est obligatoire et sera enregistrée sur cet appareil.";
+  elements.modalContent.append(intro);
+
+  const form = document.createElement("form");
+  form.className = "trace-form";
+  form.noValidate = true;
+  const finishedField = makeDateField("Date de fin de cette boîte *", "finished", true);
+  const hint = document.createElement("p");
+  hint.className = "form-hint";
+  hint.textContent = "La date est préremplie avec aujourd’hui et reste modifiable.";
+  finishedField.append(hint);
+  const stockToggle = makeOutOfStockToggle(false);
+
+  const photoUpload = makePhotoUpload(true);
+
+  const error = document.createElement("p");
+  error.className = "form-error";
+  error.hidden = true;
+  error.setAttribute("role", "alert");
+  const getSelectedPhoto = bindPhotoSelection(photoUpload, product.name, () => {
+    error.hidden = true;
+  });
+  const footer = document.createElement("div");
+  footer.className = "form-footer";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary-button";
+  cancel.textContent = "Retour à l’historique";
+  cancel.addEventListener("click", () => showHistory(productId));
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "primary-button";
+  submit.textContent = "Enregistrer le suivi";
+  footer.append(cancel, submit);
+  form.append(finishedField, stockToggle.field, photoUpload.field, error, footer);
+  elements.modalContent.append(form);
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    error.hidden = true;
+    const status = "finished";
+    const finished = parseFrenchDate(form.elements.finished.value);
+    const file = getSelectedPhoto();
+    if (!finished) {
+      showFormError(error, "Indiquez une date valide au format JJ/MM/AAAA.");
+      return;
+    }
+    if (!file) {
+      showFormError(error, "Ajoutez une photo de l’étiquette pour enregistrer ce suivi.");
+      return;
+    }
+    if (file && (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > MAX_PHOTO_BYTES)) {
+      showFormError(error, "Choisissez une image JPG, PNG ou WEBP de 8 Mo maximum.");
+      return;
+    }
+
+    submit.disabled = true;
+    submit.textContent = "Enregistrement…";
+    try {
+      const photo = file ? await readFileAsDataUrl(file) : "";
+      const savedAt = new Date();
+      const requestedPhotoName = file ? makePhotoFileName(product.name, file.type, savedAt) : "";
+      const newTrace = {
+        id: `trace-${Date.now()}`,
+        productId,
+        createdAt: savedAt.toISOString(),
+        recordedOn: localDateString(savedAt),
+        status,
+        finished,
+        outOfStock: stockToggle.input.checked,
+        photoName: file && !isAppsScript()
+          ? makeUniqueLocalPhotoName(product.category, requestedPhotoName)
+          : requestedPhotoName
+      };
+      let storedTrace;
+      if (isAppsScript()) {
+        storedTrace = await callAppsScript("addTrace", {
+          ...newTrace,
+          productName: product.name,
+          category: product.category,
+          photoDataUrl: photo
+        });
+      } else {
+        storedTrace = { ...newTrace, photo };
+      }
+      const updated = products.map(item => item.id === productId ? {
+        ...item,
+        traces: [...item.traces, storedTrace]
+      } : item);
+      if (!isAppsScript()) await saveProducts(updated);
+      products = updated;
+      renderProducts();
+      showHistory(productId);
+      showToast("Suivi enregistré.");
+    } catch (saveError) {
+      showFormError(error, `Impossible d’enregistrer le suivi. ${saveError.message}`);
+      submit.disabled = false;
+      submit.textContent = "Enregistrer le suivi";
+    }
+  });
+  openModal();
+}
+
+function makePhotoUpload(required = false) {
+  const field = document.createElement("div");
+  field.className = "field";
+  const label = document.createElement("span");
+  label.className = "upload-label";
+  label.textContent = required ? "Photo de l’étiquette *" : "Photo de l’étiquette";
+  const upload = document.createElement("div");
+  upload.className = "upload-box";
+  const icon = document.createElement("span");
+  icon.className = "upload-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = "↥";
+  const copy = document.createElement("span");
+  copy.className = "upload-copy";
+  const title = document.createElement("strong");
+  title.textContent = "Ajoutez une photo de l’étiquette";
+  const status = document.createElement("span");
+  status.textContent = "Prenez une photo ou choisissez une image · 8 Mo max.";
+  copy.append(title, status);
+  const actions = document.createElement("div");
+  actions.className = "upload-actions";
+  const cameraInput = makePhotoInput("camera");
+  cameraInput.setAttribute("capture", "environment");
+  const uploadInput = makePhotoInput("upload");
+  const cameraButton = document.createElement("label");
+  cameraButton.className = "upload-button";
+  cameraButton.htmlFor = cameraInput.id;
+  cameraButton.textContent = "Prendre une photo";
+  const uploadButton = document.createElement("label");
+  uploadButton.className = "upload-button";
+  uploadButton.htmlFor = uploadInput.id;
+  uploadButton.textContent = "Importer une photo";
+  actions.append(cameraButton, uploadButton, cameraInput, uploadInput);
+  upload.append(icon, copy, actions);
+  field.append(label, upload);
+  return { field, inputs: [cameraInput, uploadInput], status };
+}
+
+function makePhotoInput(source) {
+  const input = document.createElement("input");
+  input.className = "upload-input";
+  input.type = "file";
+  input.name = "photo";
+  input.accept = "image/jpeg,image/png,image/webp";
+  input.id = `trace-photo-${source}`;
+  return input;
+}
+
+function bindPhotoSelection(photoUpload, productName, onChange) {
+  let selectedFile = null;
+  photoUpload.inputs.forEach(input => input.addEventListener("change", () => {
+    selectedFile = input.files[0] || null;
+    if (selectedFile) {
+      const otherInput = photoUpload.inputs.find(other => other !== input);
+      otherInput.value = "";
+      photoUpload.status.textContent = makePhotoFileName(productName, selectedFile.type);
+    } else {
+      photoUpload.status.textContent = "Prenez une photo ou choisissez une image · 8 Mo max.";
+    }
+    onChange();
+  }));
+  return () => selectedFile;
+}
+
+function makeDateField(labelText, name, required) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  const label = document.createElement("label");
+  label.htmlFor = `trace-${name}`;
+  label.textContent = labelText;
+  const dateControl = document.createElement("div");
+  dateControl.className = "date-input-control";
+  const input = document.createElement("input");
+  input.id = `trace-${name}`;
+  input.name = name;
+  input.type = "text";
+  input.inputMode = "numeric";
+  input.placeholder = "JJ/MM/AAAA";
+  input.autocomplete = "off";
+  input.required = required;
+  input.value = formatDate(localDateString());
+  const datePicker = document.createElement("input");
+  datePicker.type = "date";
+  datePicker.className = "date-picker-native";
+  datePicker.value = localDateString();
+  datePicker.setAttribute("aria-label", "Choisir une date dans le calendrier");
+  datePicker.tabIndex = -1;
+  input.addEventListener("input", () => {
+    datePicker.value = parseFrenchDate(input.value);
+  });
+  datePicker.addEventListener("change", () => {
+    if (datePicker.value) input.value = formatDate(datePicker.value);
+  });
+  const calendarButton = document.createElement("button");
+  calendarButton.type = "button";
+  calendarButton.className = "date-calendar-button";
+  calendarButton.setAttribute("aria-label", "Ouvrir le calendrier");
+  calendarButton.title = "Ouvrir le calendrier";
+  const calendarIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  calendarIcon.setAttribute("viewBox", "0 0 24 24");
+  calendarIcon.setAttribute("aria-hidden", "true");
+  const iconPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  iconPath.setAttribute("d", "M8 3v3m8-3v3M4 9h16M6 5h12a2 2 0 0 1 2 2v12H4V7a2 2 0 0 1 2-2Z");
+  calendarIcon.append(iconPath);
+  calendarButton.append(calendarIcon);
+  calendarButton.addEventListener("click", () => {
+    if (typeof datePicker.showPicker === "function") {
+      datePicker.showPicker();
+    } else {
+      datePicker.focus();
+      datePicker.click();
+    }
+  });
+  dateControl.append(input, calendarButton, datePicker);
+  wrapper.append(label, dateControl);
+  return wrapper;
+}
+
+function makeOutOfStockToggle(checked) {
+  const field = document.createElement("label");
+  field.className = "checkbox-field";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.name = "outOfStock";
+  input.checked = Boolean(checked);
+  const text = document.createElement("span");
+  text.textContent = "Il ne reste aucune autre boîte en stock";
+  field.append(input, text);
+  return { field, input };
+}
+
+function showFormError(element, message) {
+  element.textContent = message;
+  element.hidden = false;
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Impossible de lire l’image."));
+    reader.onerror = () => reject(reader.error || new Error("Impossible de lire l’image."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function openModal() {
+  elements.backdrop.hidden = false;
+  document.body.style.overflow = "hidden";
+  elements.close.focus();
+}
+
+function closeModal() {
+  elements.backdrop.hidden = true;
+  document.body.style.overflow = "";
+}
+
+function showToast(message) {
+  elements.toast.textContent = message;
+  elements.toast.classList.add("visible");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => elements.toast.classList.remove("visible"), 2800);
+}
+
+elements.search.addEventListener("input", renderProducts);
+elements.dateFilter.addEventListener("change", () => {
+  selectedDateFilter = elements.dateFilter.value;
+  const isCustomDate = selectedDateFilter === "custom";
+  elements.customDateRange.hidden = !isCustomDate;
+  if (isCustomDate && !elements.customDateStart.value && !elements.customDateEnd.value) {
+    elements.customDateStart.value = localDateString();
+    elements.customDateEnd.value = localDateString();
+  }
+  updateDateRangeBounds();
+  renderProducts();
+});
+elements.customDateStart.addEventListener("change", () => {
+  updateDateRangeBounds();
+  renderProducts();
+});
+elements.customDateEnd.addEventListener("change", () => {
+  updateDateRangeBounds();
+  renderProducts();
+});
+elements.close.addEventListener("click", closeModal);
+elements.backdrop.addEventListener("click", event => {
+  if (event.target === elements.backdrop) closeModal();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !elements.backdrop.hidden) closeModal();
+  if (event.key === "/" && elements.backdrop.hidden && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) {
+    event.preventDefault();
+    elements.search.focus();
+  }
+});
+
+async function initialize() {
+  try {
+    products = await loadProducts();
+    if (isAppsScript()) {
+      elements.storageStatus.textContent = "Synchronisé avec Google Drive et Sheets";
+      elements.spreadsheetLink.href = spreadsheetUrl;
+      elements.spreadsheetLink.hidden = false;
+    } else {
+      elements.storageStatus.textContent = "Enregistré sur cet appareil";
+      elements.spreadsheetLink.hidden = true;
+    }
+    renderFilters();
+    renderStatusFilters();
+    renderProducts();
+  } catch (error) {
+    elements.grid.replaceChildren();
+    elements.emptyState.hidden = false;
+    elements.emptyState.querySelector("h3").textContent = "Impossible de charger le catalogue";
+    elements.emptyState.querySelector("p").textContent = error.message;
+    elements.resultsCount.textContent = "";
+  }
+}
+
+initialize();
+
+function updateDateRangeBounds() {
+  elements.customDateStart.max = elements.customDateEnd.value;
+  elements.customDateEnd.min = elements.customDateStart.value;
+}
+
+    </script>
+  </body>
+</html>

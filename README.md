@@ -1,11 +1,27 @@
 # Vrac — Traçabilité des produits en vrac
 
-Application web pour rechercher des produits par nom, filtrer par catégorie ou afficher les lots terminés, et consulter l’historique de traçabilité.
+Application web pour rechercher des produits par nom, filtrer par catégorie, disponibilité du stock ou date de suivi (dernière semaine ou période personnalisée), et consulter l’historique de traçabilité.
 
-## Utilisation
+## Mode local
 
-Ouvrez `index.html` dans un navigateur moderne. Le catalogue contient cinq exemples dans chacune des quatre catégories. Sélectionnez un produit pour consulter son historique ou ajouter un suivi. Les dates de réception et d’ouverture restent notées sur l’étiquette physique. À l’ajout d’un suivi, cochez « Produit terminé » uniquement si le lot est épuisé. Vous pouvez prendre une photo avec l’appareil photo du téléphone ou importer une image existante.
+Ouvrez `index.html` dans un navigateur moderne. Le catalogue contient cinq exemples dans chacune des quatre catégories. Les suivis et les photos sont conservés dans IndexedDB sur ce navigateur et cet appareil.
 
-Les photos sont enregistrées sous un nom automatique au format `AAAA-MM-JJ_nom_du_produit.ext` et peuvent être téléchargées depuis l’historique. Une photo ne peut être supprimée que le jour de son enregistrement.
+## Synchronisation Google Sheets et Drive
 
-Les suivis et les photos sont conservés dans IndexedDB sur le navigateur et l’appareil actuels. Aucune donnée n’est envoyée à un service externe. Pour partager les données entre plusieurs appareils, une intégration authentifiée avec Google Drive ou Google Sheets devra être configurée.
+La version Apps Script enregistre les suivis dans une feuille Google Sheets et les photos dans des dossiers Drive classés par catégorie. L’accès web est limité au compte qui déploie l’application. Le viewport mobile est ajouté par `doGet()` dans `Code.gs` pour que la mise en page s’adapte aussi dans Chrome sur téléphone.
+
+1. Avec Node.js installé, exécutez `node build-apps-script.js` à la racine du projet. Cela crée `apps-script/Index.html` en intégrant le HTML, le CSS et le JavaScript actuels.
+2. Ouvrez [script.google.com](https://script.google.com/) avec le compte Google qui doit conserver les données et créez un projet.
+3. Remplacez le contenu de `Code.gs` du projet par `apps-script/Code.gs`. Ajoutez un fichier HTML nommé `Index` et collez-y le contenu de `apps-script/Index.html`.
+4. Dans les paramètres du projet, affichez le fichier manifeste `appsscript.json` et remplacez son contenu par `apps-script/appsscript.json`.
+5. Choisissez **Déployer → Nouveau déploiement → Application web**. Exécutez-la en tant que vous-même et limitez l’accès à **Moi uniquement**. Déployez, autorisez l’accès demandé à Drive et Sheets, puis ouvrez l’URL fournie.
+
+Au premier chargement, l’application crée le dossier Drive `Traçabilité Vrac`, ses sous-dossiers de catégories et le classeur `Traçabilité Vrac — Suivi`. L’URL du classeur apparaît dans le pied de page de l’application.
+
+Les données déjà enregistrées en mode local ne sont pas transférées automatiquement vers Google. Elles restent dans le navigateur d’origine.
+
+## Photos
+
+Les photos sont nommées `nom_du_produit_AAAA-MM-JJ.ext`. En cas de doublon dans un même dossier, un suffixe `(1)`, `(2)`, etc. est ajouté avant l’extension. Elles peuvent être prises avec l’appareil photo du téléphone ou importées. Dans le mode Apps Script, elles sont stockées dans Drive et reliées à leur ligne Sheets; l’historique charge au maximum les trois aperçus les plus récents par produit. Une photo ne peut être supprimée que le jour de son enregistrement.
+
+Chaque suivi représente une boîte terminée et ne peut être enregistré sans une photo de l’étiquette et une date de fin. Cette date est préremplie avec la date du jour au format `JJ/MM/AAAA`, reste modifiable et s’enregistre en format ISO dans Sheets. La case « Il ne reste aucune autre boîte en stock » est indépendante; le dernier suivi détermine si le produit apparaît comme sans stock. Pour les anciennes lignes, l’état historique « terminé » est conservé comme « sans stock » lors de la migration.

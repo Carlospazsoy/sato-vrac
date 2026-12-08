@@ -31,7 +31,7 @@
           <div class="hero-stats" aria-label="Résumé du catalogue">
             <div class="stat"><strong id="product-count">20</strong><span>produits</span></div>
             <div class="stat-divider"></div>
-            <div class="stat"><strong id="finished-count">0</strong><span>lots terminés</span></div>
+            <div class="stat"><strong id="out-of-stock-count">0</strong><span>produits sans stock</span></div>
           </div>
           <span class="hero-decoration decoration-one" aria-hidden="true"></span>
           <span class="hero-decoration decoration-two" aria-hidden="true"></span>
@@ -59,8 +59,27 @@
                 <div class="category-filters" id="category-filters" aria-label="Filtrer par catégorie"></div>
               </div>
               <div class="filter-group">
-                <span class="filter-caption">État des lots</span>
-                <div class="status-filters" id="status-filters" aria-label="Filtrer par état du lot"></div>
+                <span class="filter-caption">Disponibilité</span>
+                <div class="status-filters" id="status-filters" aria-label="Filtrer par disponibilité"></div>
+              </div>
+              <div class="filter-group">
+                <label class="filter-caption" for="date-filter">Date du suivi</label>
+                <div class="date-filters">
+                  <select class="date-filter-select" id="date-filter" aria-label="Filtrer par date du suivi">
+                    <option value="all">Toutes les dates</option>
+                    <option value="last-week">Dernière semaine</option>
+                    <option value="custom">Période personnalisée</option>
+                  </select>
+                  <div class="date-range" id="custom-date-range" hidden>
+                    <label for="custom-date-start">Du
+                      <input class="date-filter-input" id="custom-date-start" type="date">
+                    </label>
+                    <label for="custom-date-end">Au
+                      <input class="date-filter-input" id="custom-date-end" type="date">
+                    </label>
+                  </div>
+                  <p class="date-range-error" id="date-range-error" role="alert" hidden>La date de début doit être antérieure ou égale à la date de fin.</p>
+                </div>
               </div>
             </div>
           </div>
@@ -77,7 +96,11 @@
       <footer>
         <span class="footer-brand">vrac<span class="brand-period">.</span></span>
         <span>L’historique de chaque produit, toujours à portée de main.</span>
-        <span class="storage-note"><span class="status-dot"></span> Enregistré sur cet appareil</span>
+        <span class="storage-note">
+          <span class="status-dot"></span>
+          <span id="storage-status">Enregistré sur cet appareil</span>
+          <a id="spreadsheet-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Ouvrir Google Sheets</a>
+        </span>
       </footer>
     </div>
 

@@ -84,6 +84,12 @@ kbd { display: grid; min-width: 20px; height: 20px; place-items: center; border:
 .filter-group { display: flex; align-items: flex-start; gap: 8px; }
 .filter-caption { flex: 0 0 82px; margin-top: 9px; color: #89938a; font-size: 9px; font-weight: 700; letter-spacing: .55px; text-transform: uppercase; }
 .category-filters, .status-filters { display: flex; flex-wrap: wrap; gap: 7px; }
+.date-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.date-filter-select, .date-filter-input { min-height: 33px; padding: 0 10px; border: 1px solid #e1e5dd; border-radius: 4px; background: var(--white); color: #536157; font-size: 11px; }
+.date-range { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.date-range[hidden], .date-range-error[hidden] { display: none; }
+.date-range label { display: inline-flex; align-items: center; gap: 5px; color: #747f76; font-size: 11px; }
+.date-range-error { flex-basis: 100%; margin: 0; color: #a44238; font-size: 10px; }
 .filter-chip { min-height: 33px; padding: 0 12px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #747f76; font-size: 11px; transition: .18s ease; }
 .filter-chip:hover { background: #eeeee7; }
 .filter-chip.active { border-color: #cbd7ca; background: #e9efe8; color: #2d5a41; font-weight: 600; }
@@ -95,7 +101,7 @@ kbd { display: grid; min-width: 20px; height: 20px; place-items: center; border:
 .card-category { color: #89938a; font-size: 9px; font-weight: 600; letter-spacing: .45px; text-transform: uppercase; }
 .card-arrow { color: #a3ada4; font-size: 16px; }
 .card-name { margin-bottom: 8px; font: 600 15px var(--serif); letter-spacing: -.25px; }
-.card-meta { display: flex; align-items: center; gap: 6px; color: #8c958c; font-size: 10px; }
+.card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #8c958c; font-size: 10px; }
 .mini-dot { width: 6px; height: 6px; border-radius: 50%; background: #d0d5cc; }
 .mini-dot.active { background: #88a67e; }
 .empty-state { padding: 58px 20px; text-align: center; }
@@ -107,6 +113,8 @@ kbd { display: grid; min-width: 20px; height: 20px; place-items: center; border:
 footer { min-height: 75px; display: flex; align-items: center; gap: 12px; border-top: 1px solid rgba(37, 61, 47, .1); color: #8a928a; font-size: 11px; }
 .footer-brand { color: var(--green); font: 800 16px var(--serif); letter-spacing: -1px; }
 .storage-note { margin-left: auto; font-size: 10px; }
+.storage-note a { color: var(--green); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.storage-note a[hidden] { display: none; }
 
 .modal-backdrop { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; overflow-y: auto; background: rgba(24, 35, 29, .46); backdrop-filter: blur(3px); }
 .modal-backdrop[hidden] { display: none; }
@@ -126,13 +134,17 @@ footer { min-height: 75px; display: flex; align-items: center; gap: 12px; border
 .history-item { padding: 14px; border: 1px solid #ebede7; border-radius: 5px; background: #fff; }
 .history-item-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 11px; }
 .history-item-top strong { font: 600 12px var(--serif); }
+.history-state { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .finish-button { min-height: 32px; margin-top: 12px; font-size: 10px; }
 .status-pill { padding: 5px 8px; border-radius: 20px; background: #edf2eb; color: #54724f; font-size: 9px; font-weight: 600; white-space: nowrap; }
 .status-pill.finished { background: #f0eee7; color: #79704f; }
+.status-pill.stock-pill { background: #edf2eb; color: #54724f; }
+.status-pill.stock-pill.out-of-stock { background: #f0eee7; color: #79704f; }
 .history-dates { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
 .history-date span { display: block; margin-bottom: 4px; color: #929a91; font-size: 9px; }
 .history-date strong { font-size: 10px; font-weight: 500; }
 .history-photo { display: block; max-width: 100%; max-height: 220px; margin-top: 13px; border-radius: 3px; object-fit: contain; object-position: left; }
+.photo-preview-status { margin: 13px 0 0; color: var(--muted); font-size: 11px; }
 .download-photo { display: inline-block; margin-top: 8px; color: #41694d; font-size: 10px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .delete-photo { display: block; margin-top: 9px; padding: 0; border: 0; background: transparent; color: #a34a3e; font: 600 10px var(--sans); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .delete-photo:hover { color: #7d332c; }
@@ -145,6 +157,13 @@ footer { min-height: 75px; display: flex; align-items: center; gap: 12px; border
 .field label, .upload-label { color: #58665b; font-size: 11px; font-weight: 600; }
 .field input, .field select { width: 100%; height: 40px; padding: 0 11px; border: 1px solid #e1e5dd; border-radius: 4px; outline: 0; background: #fff; color: var(--ink); font-size: 12px; }
 .field input:focus, .field select:focus { border-color: #91a58f; box-shadow: 0 0 0 3px rgba(47,96,72,.07); }
+.date-input-control { position: relative; }
+.date-input-control > input[type="text"] { padding-right: 48px; }
+.date-picker-native { position: absolute; top: 0; right: 0; width: 1px !important; height: 1px !important; padding: 0 !important; opacity: 0; pointer-events: none; }
+.date-calendar-button { position: absolute; top: 1px; right: 1px; display: grid; width: 38px; height: 38px; place-items: center; border: 0; border-left: 1px solid #e1e5dd; border-radius: 0 4px 4px 0; background: #fff; color: #65766a; }
+.date-calendar-button:hover { background: #f3f6f1; color: var(--green); }
+.date-calendar-button:focus-visible { outline: 2px solid rgba(47,96,72,.35); outline-offset: -3px; }
+.date-calendar-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .checkbox-field { display: inline-flex; align-items: center; gap: 9px; width: fit-content; color: #58665b; font-size: 12px; font-weight: 600; cursor: pointer; }
 .checkbox-field input { width: 16px; height: 16px; margin: 0; accent-color: var(--green); }
 .checkbox-field:focus-within { outline: 2px solid rgba(47,96,72,.25); outline-offset: 3px; }
