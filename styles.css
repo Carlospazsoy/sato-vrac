@@ -188,6 +188,8 @@ footer { min-height: 75px; display: flex; align-items: center; gap: 12px; border
 .status-pill.finished { background: #f0eee7; color: #79704f; }
 .status-pill.stock-pill { background: #edf2eb; color: #54724f; }
 .status-pill.stock-pill.out-of-stock { background: #f0eee7; color: #79704f; }
+.status-pill.sync-pill { background: #fff3d8; color: #876329; }
+.status-pill.sync-pill.failed { background: #f9e3df; color: #9c4036; }
 .history-dates { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
 .history-date span { display: block; margin-bottom: 4px; color: #929a91; font-size: 9px; }
 .history-date strong { font-size: 10px; font-weight: 500; }

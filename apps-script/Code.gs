@@ -230,10 +230,33 @@ function getTracePhotoData(traceId) {
 }
 
 function addTrace(payload) {
+  const lock = LockService.getUserLock();
+  lock.waitLock(30000);
+  try {
+    return addTraceLocked_(payload);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function addTraceLocked_(payload) {
   const storage = getStorage_();
   const catalog = readCatalog_(getCatalogSheet_(storage.spreadsheet));
   validateTrace_(payload, catalog);
-  if (findTraceRow_(storage.sheet, payload.id)) {
+  const existingRowNumber = findTraceRow_(storage.sheet, payload.id);
+  if (existingRowNumber) {
+    const existingRow = storage.sheet.getRange(existingRowNumber, 1, 1, TRACE_HEADERS_.length).getDisplayValues()[0];
+    const expectedStock = payload.outOfStock === true ? "TRUE" : "FALSE";
+    if (existingRow[1] === payload.productId
+      && existingRow[2] === payload.productName
+      && existingRow[3] === payload.category
+      && existingRow[5] === payload.recordedOn
+      && existingRow[6] === payload.status
+      && existingRow[7] === payload.finished
+      && existingRow[11] === expectedStock
+      && existingRow[9]) {
+      return traceFromRow_(existingRow);
+    }
     throw new Error("Cette fiche de traçabilité existe déjà.");
   }
 
@@ -265,6 +288,16 @@ function addTrace(payload) {
 }
 
 function finishTrace(productId, traceId, finished, photoDataUrl, photoName, outOfStock) {
+  const lock = LockService.getUserLock();
+  lock.waitLock(30000);
+  try {
+    return finishTraceLocked_(productId, traceId, finished, photoDataUrl, photoName, outOfStock);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function finishTraceLocked_(productId, traceId, finished, photoDataUrl, photoName, outOfStock) {
   if (!isIsoDate_(finished)) throw new Error("La date de fin est invalide.");
   const storage = getStorage_();
   const rowNumber = findTraceRow_(storage.sheet, traceId);
@@ -272,7 +305,13 @@ function finishTrace(productId, traceId, finished, photoDataUrl, photoName, outO
 
   const row = storage.sheet.getRange(rowNumber, 1, 1, TRACE_HEADERS_.length).getDisplayValues()[0];
   if (row[1] !== productId) throw new Error("Cette fiche ne correspond pas au produit sélectionné.");
-  if (row[6] === "finished") throw new Error("Ce lot est déjà terminé.");
+  if (row[6] === "finished") {
+    const expectedStock = outOfStock === true ? "TRUE" : "FALSE";
+    const storedStock = row[11] ? row[11].toUpperCase() : "TRUE";
+    const samePhoto = !photoDataUrl || (row[9] && photoNameMatchesRequest_(row[8], photoName));
+    if (row[7] === finished && storedStock === expectedStock && samePhoto) return traceFromRow_(row);
+    throw new Error("Ce lot est déjà terminé.");
+  }
   if (!photoDataUrl && !row[9]) throw new Error("Une photo de l’étiquette est obligatoire pour terminer cette boîte.");
 
   const replacement = photoDataUrl
@@ -299,6 +338,16 @@ function finishTrace(productId, traceId, finished, photoDataUrl, photoName, outO
     throw error;
   }
   return traceFromRow_(updatedRow);
+}
+
+function photoNameMatchesRequest_(storedName, requestedName) {
+  if (storedName === requestedName) return true;
+  const extensionIndex = (requestedName || "").lastIndexOf(".");
+  if (extensionIndex < 1) return false;
+  const baseName = requestedName.slice(0, extensionIndex);
+  const extension = requestedName.slice(extensionIndex);
+  const uniqueNamePattern = new RegExp(`^${baseName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(\\d+\\)${extension.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+  return uniqueNamePattern.test(storedName || "");
 }
 
 function deleteTracePhoto(traceId, today) {
@@ -475,7 +524,10 @@ function initializeCatalog_(spreadsheet, defaultCategories, defaultProducts) {
 
 function migrateCatalog_(sheet, defaultCategories) {
   const legacyCategories = new Set([
+    "Boulangerie / Pâtisseries",
     "Flocons / Muesli / Krounchy",
+    "Flocons et Mueslis",
+    "Biscuits / Chocolats",
     "Biscuits / Chocolat / Sucre",
     "Graines / Légumineuses"
   ]);
@@ -527,10 +579,14 @@ function migrateCatalog_(sheet, defaultCategories) {
 }
 
 function migrateProductCategory_(category, productName) {
-  if (category === "Flocons / Muesli / Krounchy") return "Flocons et Mueslis";
+  if (category === "Boulangerie / Pâtisseries") return "Boulangerie et pâtisseries";
+  if (category === "Flocons / Muesli / Krounchy" || category === "Flocons et Mueslis") {
+    return "Flocons et mueslis";
+  }
+  if (category === "Biscuits / Chocolats") return "Biscuits et chocolats";
   if (category === "Graines / Légumineuses") return "Céréales et graines";
   if (category === "Biscuits / Chocolat / Sucre") {
-    return /sucre|bonbon/i.test(productName || "") ? "Sucres" : "Biscuits / Chocolats";
+    return /sucre|bonbon/i.test(productName || "") ? "Sucres" : "Biscuits et chocolats";
   }
   return category;
 }

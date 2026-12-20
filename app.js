@@ -1,12 +1,12 @@
 const CATEGORIES = [
-  "Boulangerie / Pâtisseries",
+  "Boulangerie et pâtisseries",
   "Riz",
   "Céréales et graines",
   "Fruits secs",
   "Pâtes",
   "Thé et café",
-  "Flocons et Mueslis",
-  "Biscuits / Chocolats",
+  "Flocons et mueslis",
+  "Biscuits et chocolats",
   "Sucres"
 ];
 
@@ -16,16 +16,16 @@ const SEED_PRODUCTS = [
   ["Fruits secs", "Noix de cajou"],
   ["Fruits secs", "Raisins secs"],
   ["Fruits secs", "Abricots secs"],
-  ["Flocons et Mueslis", "Flocons d'avoine"],
-  ["Flocons et Mueslis", "Muesli fruits rouges"],
-  ["Flocons et Mueslis", "Krounchy chocolat"],
-  ["Flocons et Mueslis", "Granola noisette"],
-  ["Flocons et Mueslis", "Flocons de sarrasin"],
-  ["Biscuits / Chocolats", "Pépites chocolat noir"],
+  ["Flocons et mueslis", "Flocons d'avoine"],
+  ["Flocons et mueslis", "Muesli fruits rouges"],
+  ["Flocons et mueslis", "Krounchy chocolat"],
+  ["Flocons et mueslis", "Granola noisette"],
+  ["Flocons et mueslis", "Flocons de sarrasin"],
+  ["Biscuits et chocolats", "Pépites chocolat noir"],
   ["Sucres", "Bonbons au miel"],
   ["Sucres", "Sucre de canne"],
-  ["Biscuits / Chocolats", "Biscuits spéculoos"],
-  ["Biscuits / Chocolats", "Chocolat au lait en pistoles"],
+  ["Biscuits et chocolats", "Biscuits spéculoos"],
+  ["Biscuits et chocolats", "Chocolat au lait en pistoles"],
   ["Céréales et graines", "Lentilles corail"],
   ["Céréales et graines", "Pois chiches"],
   ["Céréales et graines", "Graines de chia"],
@@ -45,6 +45,9 @@ const MAX_CLOUD_PHOTO_PREVIEWS = 3;
 const NEW_PRODUCT_DAYS = 7;
 const CATEGORY_SORT_STORAGE_KEY = "vrac-category-sort";
 const LOCAL_ADMIN_PASSWORD_STORAGE_KEY = "catalogPasswordHash";
+const CLOUD_CACHE_KEY = "cloudCache";
+const PENDING_CLOUD_OPERATIONS_KEY = "pendingCloudOperations";
+const PHOTO_JPEG_QUALITY = 0.95;
 let products = [];
 let categories = CATEGORIES.slice();
 let selectedCategory = "all";
@@ -55,6 +58,12 @@ let categorySort = readCategorySort();
 let toastTimer;
 let spreadsheetUrl = "";
 let photoPreviewCleanup = null;
+let cloudSyncTask = null;
+let cloudSyncRunning = false;
+let cloudConnectionError = "";
+let cloudCacheError = "";
+let cloudUsingCachedData = false;
+let cloudRefreshing = false;
 
 const elements = {
   productCount: document.querySelector("#product-count"),
@@ -112,15 +121,164 @@ function openDatabase() {
   });
 }
 
+async function readAppStateValue(key) {
+  const db = await openDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(key);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Impossible de lire les données locales."));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function writeAppStateValues(values) {
+  const db = await openDatabase();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, "readwrite");
+      const store = transaction.objectStore(STORE_NAME);
+      Object.entries(values).forEach(([key, value]) => store.put(value, key));
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error("Impossible d’enregistrer les données locales."));
+      transaction.onabort = () => reject(transaction.error || new Error("Impossible d’enregistrer les données locales."));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function readPendingCloudOperations() {
+  const operations = await readAppStateValue(PENDING_CLOUD_OPERATIONS_KEY);
+  if (operations === undefined) return [];
+  if (!Array.isArray(operations)) throw new Error("La file d’attente de synchronisation est invalide.");
+  return operations;
+}
+
+async function mutatePendingCloudOperations(update) {
+  const db = await openDatabase();
+  let updateError;
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, "readwrite");
+      const store = transaction.objectStore(STORE_NAME);
+      const request = store.get(PENDING_CLOUD_OPERATIONS_KEY);
+      request.onsuccess = () => {
+        try {
+          const operations = Array.isArray(request.result) ? request.result : [];
+          store.put(update(operations), PENDING_CLOUD_OPERATIONS_KEY);
+        } catch (error) {
+          updateError = error;
+          transaction.abort();
+        }
+      };
+      request.onerror = () => {
+        updateError = request.error || new Error("Impossible de lire la file de synchronisation.");
+        transaction.abort();
+      };
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(updateError || transaction.error || new Error("Impossible de mettre à jour la file de synchronisation."));
+      transaction.onabort = () => reject(updateError || transaction.error || new Error("Impossible de mettre à jour la file de synchronisation."));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+function makeCloudCache(nextProducts) {
+  return {
+    categories: categories.slice(),
+    products: nextProducts.map(product => ({
+      ...product,
+      traces: product.traces.map(trace => {
+        const { photo, syncStatus, syncError, ...cachedTrace } = trace;
+        return cachedTrace;
+      })
+    })),
+    spreadsheetUrl
+  };
+}
+
+async function cacheCloudCatalog(nextProducts) {
+  try {
+    await writeAppStateValues({ [CLOUD_CACHE_KEY]: makeCloudCache(nextProducts) });
+    cloudCacheError = "";
+  } catch (error) {
+    cloudCacheError = error.message;
+  }
+}
+
+async function fetchCloudProducts() {
+  const cloudData = await callAppsScript("getCloudData", CATEGORIES, SEED_PRODUCTS);
+  spreadsheetUrl = cloudData.spreadsheetUrl;
+  categories = cloudData.categories;
+  const cloudProducts = cloudData.products.map(product => ({
+    ...product,
+    traces: cloudData.traces.filter(trace => trace.productId === product.id)
+  }));
+  await cacheCloudCatalog(cloudProducts);
+  return cloudProducts;
+}
+
+function mergePendingCloudOperations(cloudProducts, pendingOperations) {
+  const mergedProducts = cloudProducts.map(product => ({
+    ...product,
+    traces: product.traces.map(trace => ({ ...trace }))
+  }));
+  pendingOperations.slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach(operation => {
+    if (!operation.optimisticTrace) return;
+    let product = mergedProducts.find(item => item.id === operation.productId);
+    if (!product && operation.productSnapshot) {
+      product = { ...operation.productSnapshot, traces: [] };
+      mergedProducts.push(product);
+      if (!categories.includes(product.category)) categories.push(product.category);
+    }
+    if (!product) return;
+    const optimisticTrace = {
+      ...operation.optimisticTrace,
+      photo: operation.payload?.photoDataUrl || operation.optimisticTrace.photo || "",
+      syncStatus: operation.lastError ? "failed" : "pending",
+      syncError: operation.lastError || ""
+    };
+    const traceIndex = product.traces.findIndex(trace => trace.id === optimisticTrace.id);
+    if (traceIndex < 0) product.traces.push(optimisticTrace);
+    else product.traces[traceIndex] = optimisticTrace;
+  });
+  return mergedProducts;
+}
+
 async function loadProducts() {
   if (isAppsScript()) {
-    const cloudData = await callAppsScript("getCloudData", CATEGORIES, SEED_PRODUCTS);
-    spreadsheetUrl = cloudData.spreadsheetUrl;
-    categories = cloudData.categories;
-    return cloudData.products.map(product => ({
-      ...product,
-      traces: cloudData.traces.filter(trace => trace.productId === product.id)
-    }));
+    let cachedCatalog;
+    try {
+      cachedCatalog = await readAppStateValue(CLOUD_CACHE_KEY);
+    } catch (error) {
+      cloudCacheError = error.message;
+    }
+    if (cachedCatalog) {
+      categories = cachedCatalog.categories;
+      spreadsheetUrl = cachedCatalog.spreadsheetUrl || "";
+      cloudUsingCachedData = true;
+      return mergePendingCloudOperations(
+        cachedCatalog.products,
+        await readPendingCloudOperations()
+      );
+    }
+    let cloudProducts;
+    try {
+      cloudProducts = await fetchCloudProducts();
+      cloudConnectionError = "";
+    } catch (error) {
+      cloudConnectionError = error.message;
+      const cachedCatalog = await readAppStateValue(CLOUD_CACHE_KEY);
+      if (!cachedCatalog) throw error;
+      categories = cachedCatalog.categories;
+      spreadsheetUrl = cachedCatalog.spreadsheetUrl || "";
+      cloudProducts = cachedCatalog.products;
+    }
+    return mergePendingCloudOperations(cloudProducts, await readPendingCloudOperations());
   }
 
   const db = await openDatabase();
@@ -208,6 +366,195 @@ async function saveCatalog(nextProducts, nextCategories) {
     });
   } finally {
     db.close();
+  }
+}
+
+async function enqueueCloudOperation(operation) {
+  await mutatePendingCloudOperations(operations => [
+    ...operations.filter(item => item.id !== operation.id),
+    operation
+  ]);
+}
+
+async function rememberCloudOperationError(operationId, error) {
+  await mutatePendingCloudOperations(operations => operations.map(operation => (
+    operation.id === operationId
+      ? { ...operation, lastError: error.message, attempts: (operation.attempts || 0) + 1 }
+      : operation
+  )));
+}
+
+async function commitCloudOperation(operationId, nextProducts) {
+  const cache = makeCloudCache(nextProducts);
+  const db = await openDatabase();
+  let readError;
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, "readwrite");
+      const store = transaction.objectStore(STORE_NAME);
+      const request = store.get(PENDING_CLOUD_OPERATIONS_KEY);
+      request.onsuccess = () => {
+        const operations = Array.isArray(request.result) ? request.result : [];
+        store.put(operations.filter(operation => operation.id !== operationId), PENDING_CLOUD_OPERATIONS_KEY);
+        store.put(cache, CLOUD_CACHE_KEY);
+      };
+      request.onerror = () => {
+        readError = request.error || new Error("Impossible de lire la file de synchronisation.");
+        transaction.abort();
+      };
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(readError || transaction.error || new Error("Impossible de confirmer la synchronisation locale."));
+      transaction.onabort = () => reject(readError || transaction.error || new Error("Impossible de confirmer la synchronisation locale."));
+    });
+    cloudCacheError = "";
+  } finally {
+    db.close();
+  }
+}
+
+function applyCloudOperationResult(operation, savedTrace) {
+  const trace = { ...savedTrace, photo: "", syncStatus: "", syncError: "" };
+  let productExists = false;
+  const nextProducts = products.map(product => {
+    if (product.id !== operation.productId) return product;
+    productExists = true;
+    const traceIndex = product.traces.findIndex(item => item.id === trace.id);
+    const traces = product.traces.slice();
+    if (traceIndex < 0) traces.push(trace);
+    else traces[traceIndex] = trace;
+    return { ...product, traces };
+  });
+  if (!productExists && operation.productSnapshot) {
+    nextProducts.push({ ...operation.productSnapshot, traces: [trace] });
+  }
+  return nextProducts;
+}
+
+function markCloudTraceFailed(productId, traceId, error) {
+  products = products.map(product => product.id !== productId ? product : {
+    ...product,
+    traces: product.traces.map(trace => trace.id === traceId
+      ? { ...trace, syncStatus: "failed", syncError: error.message }
+      : trace)
+  });
+}
+
+function refreshVisibleHistory(productId) {
+  const history = elements.modalContent.querySelector(".history-list");
+  if (history && history.dataset.productId === productId) showHistory(productId);
+}
+
+async function updateCloudStorageStatus() {
+  if (!isAppsScript()) return;
+  try {
+    const pending = await readPendingCloudOperations();
+    const failedCount = pending.filter(operation => operation.lastError).length;
+    if (cloudConnectionError) {
+      elements.storageStatus.textContent = pending.length
+        ? `Google indisponible · ${pending.length} élément(s) conservé(s) ici`
+        : "Google indisponible · données mises en cache";
+    } else if (cloudSyncRunning && pending.length) {
+      elements.storageStatus.textContent = `Synchronisation en cours · ${pending.length} en attente`;
+    } else if (pending.length) {
+      elements.storageStatus.textContent = failedCount
+        ? `${pending.length} en attente · ${failedCount} échec(s)`
+        : `${pending.length} en attente d’envoi`;
+    } else if (cloudRefreshing || cloudUsingCachedData) {
+      elements.storageStatus.textContent = "Actualisation depuis Google…";
+    } else if (cloudCacheError) {
+      elements.storageStatus.textContent = "Synchronisé · copie locale indisponible";
+    } else {
+      elements.storageStatus.textContent = "Synchronisé avec Google Drive et Sheets";
+    }
+  } catch (error) {
+    elements.storageStatus.textContent = "État local de synchronisation indisponible";
+    showToast(`Impossible de vérifier les photos en attente. ${error.message}`);
+  }
+}
+
+async function processPendingCloudOperations() {
+  cloudSyncRunning = true;
+  await updateCloudStorageStatus();
+  try {
+    while (true) {
+      const operations = await readPendingCloudOperations();
+      if (!operations.length) break;
+      const operation = operations[0];
+      try {
+        let savedTrace;
+        if (operation.type === "addTrace") {
+          savedTrace = await callAppsScript("addTrace", operation.payload);
+        } else if (operation.type === "finishTrace") {
+          savedTrace = await callAppsScript(
+            "finishTrace",
+            operation.payload.productId,
+            operation.payload.traceId,
+            operation.payload.finished,
+            operation.payload.photoDataUrl,
+            operation.payload.photoName,
+            operation.payload.outOfStock
+          );
+        } else {
+          throw new Error("Type d’opération de synchronisation inconnu.");
+        }
+        cloudConnectionError = "";
+        const nextProducts = applyCloudOperationResult(operation, savedTrace);
+        await commitCloudOperation(operation.id, nextProducts);
+        products = nextProducts;
+        renderProducts();
+        refreshVisibleHistory(operation.productId);
+      } catch (error) {
+        cloudConnectionError = error.message;
+        try {
+          await rememberCloudOperationError(operation.id, error);
+        } catch (queueError) {
+          error.message += ` La file locale n’a pas pu enregistrer l’erreur : ${queueError.message}`;
+        }
+        markCloudTraceFailed(operation.productId, operation.optimisticTrace.id, error);
+        renderProducts();
+        refreshVisibleHistory(operation.productId);
+        showToast(`La photo reste conservée sur cet appareil, mais l’envoi à Google a échoué. ${error.message}`);
+        break;
+      }
+    }
+  } catch (error) {
+    cloudConnectionError = error.message;
+    showToast(`Impossible de traiter la file de synchronisation. ${error.message}`);
+  } finally {
+    cloudSyncRunning = false;
+    await updateCloudStorageStatus();
+  }
+}
+
+function syncPendingCloudOperations() {
+  if (!isAppsScript()) return Promise.resolve();
+  if (cloudSyncTask) return cloudSyncTask;
+  cloudSyncTask = processPendingCloudOperations().finally(() => {
+    cloudSyncTask = null;
+  });
+  return cloudSyncTask;
+}
+
+async function refreshCloudCatalog() {
+  cloudRefreshing = true;
+  await updateCloudStorageStatus();
+  try {
+    const cloudProducts = await fetchCloudProducts();
+    cloudConnectionError = "";
+    cloudUsingCachedData = false;
+    elements.spreadsheetLink.href = spreadsheetUrl;
+    elements.spreadsheetLink.hidden = !spreadsheetUrl;
+    products = mergePendingCloudOperations(cloudProducts, await readPendingCloudOperations());
+    renderFilters();
+    renderProducts();
+    await updateCloudStorageStatus();
+    await syncPendingCloudOperations();
+  } catch (error) {
+    cloudConnectionError = error.message;
+    showToast(`Impossible de recharger les données Google. ${error.message}`);
+  } finally {
+    cloudRefreshing = false;
+    await updateCloudStorageStatus();
   }
 }
 
@@ -359,17 +706,22 @@ function normalizeProducts(storedProducts) {
 }
 
 function migrateProductCategory(category, productName) {
-  if (category === "Flocons / Muesli / Krounchy") return "Flocons et Mueslis";
+  if (category === "Boulangerie / Pâtisseries") return "Boulangerie et pâtisseries";
+  if (category === "Flocons / Muesli / Krounchy" || category === "Flocons et Mueslis") return "Flocons et mueslis";
+  if (category === "Biscuits / Chocolats") return "Biscuits et chocolats";
   if (category === "Graines / Légumineuses") return "Céréales et graines";
   if (category === "Biscuits / Chocolat / Sucre") {
-    return /sucre|bonbon/i.test(productName) ? "Sucres" : "Biscuits / Chocolats";
+    return /sucre|bonbon/i.test(productName) ? "Sucres" : "Biscuits et chocolats";
   }
   return category;
 }
 
 function migrateLocalCatalog(storedCategories, storedProducts) {
   const legacyCategories = new Set([
+    "Boulangerie / Pâtisseries",
     "Flocons / Muesli / Krounchy",
+    "Flocons et Mueslis",
+    "Biscuits / Chocolats",
     "Biscuits / Chocolat / Sucre",
     "Graines / Légumineuses"
   ]);
@@ -1078,6 +1430,10 @@ function showManageCategories() {
     edit.type = "button";
     edit.className = "secondary-button";
     edit.textContent = "Modifier";
+    const pendingSync = products.some(product => product.category === category
+      && product.traces.some(trace => trace.syncStatus));
+    edit.disabled = pendingSync;
+    edit.title = pendingSync ? "Attendez la synchronisation des suivis de cette catégorie." : "";
     edit.addEventListener("click", () => showEditCategoryForm(category));
     const remove = document.createElement("button");
     remove.type = "button";
@@ -1243,6 +1599,9 @@ function showHistory(productId) {
   editButton.type = "button";
   editButton.className = "secondary-button";
   editButton.textContent = "Modifier le produit";
+  const pendingSync = product.traces.some(trace => trace.syncStatus);
+  editButton.disabled = pendingSync;
+  editButton.title = pendingSync ? "Attendez la synchronisation des suivis avant de modifier ce produit." : "";
   editButton.addEventListener("click", () => withAdminAccess(
     () => showEditProductForm(productId),
     () => showHistory(productId)
@@ -1273,6 +1632,7 @@ function showHistory(productId) {
 
   const history = document.createElement("div");
   history.className = "history-list";
+  history.dataset.productId = productId;
   const traces = product.traces.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   let cloudPreviewCount = 0;
   if (!traces.length) {
@@ -1297,6 +1657,13 @@ function showHistory(productId) {
     const states = document.createElement("span");
     states.className = "history-state";
     states.append(badge, stockState);
+    if (trace.syncStatus) {
+      const syncBadge = document.createElement("span");
+      syncBadge.className = `status-pill sync-pill${trace.syncStatus === "failed" ? " failed" : ""}`;
+      syncBadge.textContent = trace.syncStatus === "failed" ? "Échec de synchronisation" : "En attente d’envoi";
+      if (trace.syncError) syncBadge.title = trace.syncError;
+      states.append(syncBadge);
+    }
     top.append(title, states);
     const dates = document.createElement("div");
     dates.className = "history-dates";
@@ -1359,7 +1726,7 @@ function showHistory(productId) {
         photoName.textContent = `${trace.photoName} · Ouvrir dans Google Drive`;
       }
       item.append(photoName);
-      if (photoWasSavedToday(trace)) {
+      if (photoWasSavedToday(trace) && !trace.syncStatus) {
         const deleteButton = document.createElement("button");
         deleteButton.type = "button";
         deleteButton.className = "delete-photo";
@@ -1372,8 +1739,18 @@ function showHistory(productId) {
     deleteTraceButton.type = "button";
     deleteTraceButton.className = "secondary-button catalog-danger-button delete-trace-button";
     deleteTraceButton.textContent = "Supprimer ce suivi et sa photo";
+    deleteTraceButton.disabled = Boolean(trace.syncStatus);
+    if (trace.syncStatus) deleteTraceButton.title = "Attendez la fin de la synchronisation avant de supprimer ce suivi.";
     deleteTraceButton.addEventListener("click", () => deleteTrace(product.id, trace.id));
     item.append(deleteTraceButton);
+    if (trace.syncStatus === "failed") {
+      const retryButton = document.createElement("button");
+      retryButton.type = "button";
+      retryButton.className = "secondary-button finish-button";
+      retryButton.textContent = "Réessayer l’envoi à Google";
+      retryButton.addEventListener("click", () => { void syncPendingCloudOperations(); });
+      item.append(retryButton);
+    }
     history.append(item);
   });
   elements.modalContent.append(history);
@@ -1449,9 +1826,12 @@ function showFinishForm(productId, traceId) {
 
   const intro = document.createElement("p");
   intro.className = "form-intro";
-  intro.textContent = traceHasPhoto(trace)
+  const finishDescription = traceHasPhoto(trace)
     ? "Indiquez quand cette boîte a été terminée et si d’autres boîtes restent en stock. Vous pouvez remplacer la photo de l’étiquette."
     : "Indiquez quand cette boîte a été terminée, ajoutez une photo de l’étiquette et précisez s’il reste d’autres boîtes en stock.";
+  intro.textContent = isAppsScript()
+    ? `${finishDescription} Les modifications sont enregistrées ici avant l’envoi à Google.`
+    : finishDescription;
   elements.modalContent.append(intro);
 
   const form = document.createElement("form");
@@ -1486,7 +1866,13 @@ function showFinishForm(productId, traceId) {
     event.preventDefault();
     error.hidden = true;
     const finished = parseFrenchDate(form.elements.finished.value);
-    const file = await getSelectedPhoto();
+    let file;
+    try {
+      file = await getSelectedPhoto();
+    } catch (photoError) {
+      showFormError(error, `Impossible de préparer la photo. ${photoError.message}`);
+      return;
+    }
     if (!photoUpload.manualCrop.hidden) {
       showFormError(error, "Appliquez ou annulez le recadrage manuel avant d’enregistrer.");
       return;
@@ -1514,16 +1900,35 @@ function showFinishForm(productId, traceId) {
         : requestedPhotoName;
       let updatedTrace;
       if (isAppsScript()) {
-        const savedTrace = await callAppsScript(
-          "finishTrace",
-          productId,
-          traceId,
+        updatedTrace = {
+          ...trace,
+          status: "finished",
           finished,
-          photo,
-          photoName,
-          stockToggle.input.checked
-        );
-        updatedTrace = { ...trace, ...savedTrace, photo: "" };
+          outOfStock: stockToggle.input.checked,
+          photo: photo || trace.photo || "",
+          photoName: file ? photoName : trace.photoName,
+          syncStatus: "pending",
+          syncError: ""
+        };
+        const optimisticTrace = { ...updatedTrace };
+        delete optimisticTrace.photo;
+        const operation = {
+          id: `finish:${traceId}`,
+          type: "finishTrace",
+          createdAt: new Date().toISOString(),
+          productId,
+          productSnapshot: { id: product.id, name: product.name, category: product.category },
+          optimisticTrace,
+          payload: {
+            productId,
+            traceId,
+            finished,
+            photoDataUrl: photo,
+            photoName,
+            outOfStock: stockToggle.input.checked
+          }
+        };
+        await enqueueCloudOperation(operation);
       } else {
         updatedTrace = {
           ...trace,
@@ -1544,7 +1949,12 @@ function showFinishForm(productId, traceId) {
       products = updated;
       renderProducts();
       showHistory(productId);
-      showToast("Fin de la boîte enregistrée.");
+      if (isAppsScript()) {
+        showToast("Fin enregistrée sur cet appareil; envoi à Google en arrière-plan.");
+        void syncPendingCloudOperations();
+      } else {
+        showToast("Fin de la boîte enregistrée.");
+      }
     } catch (saveError) {
       showFormError(error, `Impossible d’enregistrer la fin du lot. ${saveError.message}`);
       submit.disabled = false;
@@ -1563,7 +1973,7 @@ function showTraceForm(productId) {
   const intro = document.createElement("p");
   intro.className = "form-intro";
   intro.textContent = isAppsScript()
-    ? "Les dates de réception et d’ouverture restent notées sur l’étiquette. Une photo est obligatoire et sera enregistrée dans Google Drive."
+    ? "Les dates de réception et d’ouverture restent notées sur l’étiquette. La photo est enregistrée ici d’abord, puis envoyée automatiquement dans Google Drive."
     : "Les dates de réception et d’ouverture restent notées sur l’étiquette. Une photo est obligatoire et sera enregistrée sur cet appareil.";
   elements.modalContent.append(intro);
 
@@ -1606,7 +2016,13 @@ function showTraceForm(productId) {
     error.hidden = true;
     const status = "finished";
     const finished = parseFrenchDate(form.elements.finished.value);
-    const file = await getSelectedPhoto();
+    let file;
+    try {
+      file = await getSelectedPhoto();
+    } catch (photoError) {
+      showFormError(error, `Impossible de préparer la photo. ${photoError.message}`);
+      return;
+    }
     if (!photoUpload.manualCrop.hidden) {
       showFormError(error, "Appliquez ou annulez le recadrage manuel avant d’enregistrer.");
       return;
@@ -1644,12 +2060,29 @@ function showTraceForm(productId) {
       };
       let storedTrace;
       if (isAppsScript()) {
-        storedTrace = await callAppsScript("addTrace", {
+        storedTrace = {
           ...newTrace,
-          productName: product.name,
-          category: product.category,
-          photoDataUrl: photo
-        });
+          photo,
+          syncStatus: "pending",
+          syncError: ""
+        };
+        const optimisticTrace = { ...storedTrace };
+        delete optimisticTrace.photo;
+        const operation = {
+          id: `add:${newTrace.id}`,
+          type: "addTrace",
+          createdAt: newTrace.createdAt,
+          productId,
+          productSnapshot: { id: product.id, name: product.name, category: product.category },
+          optimisticTrace,
+          payload: {
+            ...newTrace,
+            productName: product.name,
+            category: product.category,
+            photoDataUrl: photo
+          }
+        };
+        await enqueueCloudOperation(operation);
       } else {
         storedTrace = { ...newTrace, photo };
       }
@@ -1661,7 +2094,12 @@ function showTraceForm(productId) {
       products = updated;
       renderProducts();
       showHistory(productId);
-      showToast("Suivi enregistré.");
+      if (isAppsScript()) {
+        showToast("Suivi enregistré sur cet appareil; envoi à Google en arrière-plan.");
+        void syncPendingCloudOperations();
+      } else {
+        showToast("Suivi enregistré.");
+      }
     } catch (saveError) {
       showFormError(error, `Impossible d’enregistrer le suivi. ${saveError.message}`);
       submit.disabled = false;
@@ -1688,7 +2126,7 @@ function makePhotoUpload(required = false) {
   const title = document.createElement("strong");
   title.textContent = "Ajoutez une photo de l’étiquette";
   const status = document.createElement("span");
-  status.textContent = "Prenez une photo ou choisissez une image · 8 Mo max.";
+  status.textContent = "Compression JPEG haute qualité · 8 Mo maximum après préparation.";
   copy.append(title, status);
   const actions = document.createElement("div");
   actions.className = "upload-actions";
@@ -1789,7 +2227,9 @@ function makePhotoInput(source) {
 
 function bindPhotoSelection(photoUpload, productName, onChange) {
   let selectedFile = null;
+  let sourceFile = null;
   let photoProcessing = Promise.resolve();
+  let photoProcessingError = null;
   let selectionVersion = 0;
   let cropImage = null;
   let cropSelection = null;
@@ -2012,7 +2452,7 @@ function bindPhotoSelection(photoUpload, productName, onChange) {
       photoUpload.cropError.hidden = true;
       photoUpload.manualCrop.hidden = false;
       photoUpload.manualCropButton.hidden = true;
-      cropImage = await createImageBitmap(selectedFile);
+      cropImage = await createImageBitmap(sourceFile || selectedFile);
       if (version !== selectionVersion) {
         closeManualCrop();
         return;
@@ -2041,12 +2481,13 @@ function bindPhotoSelection(photoUpload, productName, onChange) {
   photoUpload.applyCropButton.addEventListener("click", async () => {
     if (!selectionIsLargeEnough(cropSelection) || !selectedFile) return;
     const version = selectionVersion;
+    const cropSourceFile = sourceFile || selectedFile;
     photoUpload.applyCropButton.disabled = true;
     photoUpload.cropCanvas.style.pointerEvents = "none";
     photoUpload.cropError.hidden = true;
     try {
       const croppedFile = await cropPhotoToRectangle(
-        selectedFile,
+        cropSourceFile,
         cropImage,
         cropSelection,
         photoUpload.cropCanvas.width,
@@ -2054,6 +2495,7 @@ function bindPhotoSelection(photoUpload, productName, onChange) {
       );
       if (version !== selectionVersion) return;
       selectedFile = croppedFile;
+      photoProcessingError = null;
       photoUpload.showPreview(selectedFile);
       photoUpload.status.textContent = "Recadrage manuel appliqué.";
       photoUpload.manualCropButton.textContent = "Modifier le recadrage";
@@ -2074,13 +2516,15 @@ function bindPhotoSelection(photoUpload, productName, onChange) {
     photoUpload.manualCropButton.hidden = true;
     photoUpload.manualCropButton.textContent = "Recadrer manuellement";
     selectedFile = input.files[0] || null;
+    sourceFile = selectedFile;
+    photoProcessingError = null;
     if (selectedFile) {
       const otherInput = photoUpload.inputs.find(other => other !== input);
       otherInput.value = "";
       photoUpload.showPreview(selectedFile);
+      const originalFile = selectedFile;
       if (input === photoUpload.cameraInput) {
-        const originalFile = selectedFile;
-        photoUpload.status.textContent = "Détection de l’étiquette…";
+        photoUpload.status.textContent = "Détection et compression de l’étiquette…";
         photoProcessing = cropLabelFromPhoto(originalFile).then(result => {
           if (version !== selectionVersion) return;
           selectedFile = result.file;
@@ -2089,26 +2533,49 @@ function bindPhotoSelection(photoUpload, productName, onChange) {
             ? "Étiquette recadrée automatiquement."
             : "Étiquette non détectée · photo complète conservée.";
           photoUpload.manualCropButton.hidden = result.cropped;
-        }).catch(() => {
+        }).catch(async error => {
           if (version !== selectionVersion) return;
-          selectedFile = originalFile;
-          photoUpload.status.textContent = "Recadrage impossible · photo complète conservée.";
+          try {
+            selectedFile = await compressPhotoToJpeg(originalFile);
+            if (version !== selectionVersion) return;
+            photoUpload.status.textContent = "Détection impossible · photo complète compressée.";
+          } catch (compressionError) {
+            if (version !== selectionVersion) return;
+            selectedFile = originalFile;
+            photoProcessingError = compressionError;
+            photoUpload.status.textContent = `Compression impossible : ${compressionError.message}`;
+          }
+          photoUpload.showPreview(selectedFile);
           photoUpload.manualCropButton.hidden = false;
         });
       } else {
-        photoProcessing = Promise.resolve();
-        photoUpload.status.textContent = makePhotoFileName(productName, selectedFile.type);
-        photoUpload.manualCropButton.hidden = false;
+        photoUpload.status.textContent = "Compression de la photo…";
+        photoProcessing = compressPhotoToJpeg(originalFile).then(compressedFile => {
+          if (version !== selectionVersion) return;
+          selectedFile = compressedFile;
+          photoUpload.showPreview(selectedFile);
+          photoUpload.status.textContent = makePhotoFileName(productName, selectedFile.type);
+          photoUpload.manualCropButton.hidden = false;
+        }).catch(error => {
+          if (version !== selectionVersion) return;
+          selectedFile = originalFile;
+          photoProcessingError = error;
+          photoUpload.status.textContent = `Compression impossible : ${error.message}`;
+          photoUpload.manualCropButton.hidden = false;
+        });
       }
     } else {
       photoProcessing = Promise.resolve();
+      sourceFile = null;
+      photoProcessingError = null;
       photoUpload.clearPreview();
-      photoUpload.status.textContent = "Prenez une photo ou choisissez une image · 8 Mo max.";
+      photoUpload.status.textContent = "Compression JPEG haute qualité · 8 Mo maximum après préparation.";
     }
     onChange();
   }));
   return async () => {
     await photoProcessing;
+    if (photoProcessingError) throw photoProcessingError;
     return selectedFile;
   };
 }
@@ -2121,18 +2588,37 @@ async function cropPhotoToRectangle(file, image, selection, canvasWidth, canvasH
   const width = right - left;
   const height = bottom - top;
   if (width <= 0 || height <= 0) throw new Error("La zone sélectionnée n’est pas valide.");
+  return encodeImageRegionAsJpeg(image, file, left, top, width, height, false);
+}
+
+async function encodeImageRegionAsJpeg(image, file, left, top, width, height, keepOriginalIfLarger) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("Impossible de créer l’image recadrée.");
+  if (!context) throw new Error("Impossible de préparer la photo.");
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, width, height);
   context.drawImage(image, left, top, width, height, 0, 0, width, height);
-  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
-  if (!blob) throw new Error("Impossible de créer l’image recadrée.");
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", PHOTO_JPEG_QUALITY));
+  if (!blob) throw new Error("Impossible de compresser la photo.");
+  if (keepOriginalIfLarger && blob.size >= file.size) return file;
   return new File([blob], file.name.replace(/\.[^.]+$/, ".jpg"), {
     type: "image/jpeg",
     lastModified: file.lastModified
   });
+}
+
+async function compressPhotoToJpeg(file) {
+  if (typeof createImageBitmap !== "function") {
+    throw new Error("La compression des photos n’est pas prise en charge par ce navigateur.");
+  }
+  const image = await createImageBitmap(file);
+  try {
+    return await encodeImageRegionAsJpeg(image, file, 0, 0, image.width, image.height, true);
+  } finally {
+    image.close();
+  }
 }
 
 function makeDateField(labelText, name, required) {
@@ -2311,7 +2797,10 @@ async function cropLabelFromPhoto(file) {
     const cropHeight = bottom - top + 1;
     if (cropWidth < analysisWidth * 0.2 || cropHeight < analysisHeight * 0.2
       || cropWidth * cropHeight > pixels * 0.88) {
-      return { file, cropped: false };
+      return {
+        file: await encodeImageRegionAsJpeg(image, file, 0, 0, image.width, image.height, true),
+        cropped: false
+      };
     }
 
     const paddingX = Math.round(cropWidth * 0.025);
@@ -2320,23 +2809,16 @@ async function cropLabelFromPhoto(file) {
     const sourceTop = Math.max(0, Math.floor((top - paddingY) / analysisScale));
     const sourceRight = Math.min(image.width, Math.ceil((right + 1 + paddingX) / analysisScale));
     const sourceBottom = Math.min(image.height, Math.ceil((bottom + 1 + paddingY) / analysisScale));
-    const outputCanvas = document.createElement("canvas");
-    outputCanvas.width = sourceRight - sourceLeft;
-    outputCanvas.height = sourceBottom - sourceTop;
-    const outputContext = outputCanvas.getContext("2d");
-    if (!outputContext) throw new Error("Impossible de créer l’image recadrée.");
-    outputContext.drawImage(
-      image,
-      sourceLeft, sourceTop, outputCanvas.width, outputCanvas.height,
-      0, 0, outputCanvas.width, outputCanvas.height
-    );
-    const croppedBlob = await new Promise(resolve => outputCanvas.toBlob(resolve, "image/jpeg", 0.92));
-    if (!croppedBlob) throw new Error("Impossible de créer l’image recadrée.");
     return {
-      file: new File([croppedBlob], file.name.replace(/\.[^.]+$/, ".jpg"), {
-        type: "image/jpeg",
-        lastModified: file.lastModified
-      }),
+      file: await encodeImageRegionAsJpeg(
+        image,
+        file,
+        sourceLeft,
+        sourceTop,
+        sourceRight - sourceLeft,
+        sourceBottom - sourceTop,
+        false
+      ),
       cropped: true
     };
   } finally {
@@ -2445,13 +2927,16 @@ document.addEventListener("keydown", event => {
   }
 });
 
+window.addEventListener("online", () => {
+  if (isAppsScript()) void refreshCloudCatalog();
+});
+
 async function initialize() {
   try {
     products = await loadProducts();
     if (isAppsScript()) {
-      elements.storageStatus.textContent = "Synchronisé avec Google Drive et Sheets";
       elements.spreadsheetLink.href = spreadsheetUrl;
-      elements.spreadsheetLink.hidden = false;
+      elements.spreadsheetLink.hidden = !spreadsheetUrl;
     } else {
       elements.storageStatus.textContent = "Enregistré sur cet appareil";
       elements.spreadsheetLink.hidden = true;
@@ -2460,6 +2945,20 @@ async function initialize() {
     renderCategorySort();
     renderStatusFilters();
     renderProducts();
+    if (isAppsScript()) {
+      await updateCloudStorageStatus();
+      if (cloudCacheError) {
+        showToast(`La copie locale du catalogue est indisponible. ${cloudCacheError}`);
+      }
+      if (cloudUsingCachedData) {
+        void refreshCloudCatalog();
+      } else if (cloudConnectionError) {
+        showToast(`Connexion à Google indisponible; les données en attente restent sur cet appareil. ${cloudConnectionError}`);
+        void syncPendingCloudOperations();
+      } else {
+        void syncPendingCloudOperations();
+      }
+    }
   } catch (error) {
     elements.grid.replaceChildren();
     elements.emptyState.hidden = false;
