@@ -6,6 +6,8 @@ Application web pour rechercher des produits par nom, filtrer par catégorie, di
 
 Ouvrez `index.html` dans un navigateur moderne. Le catalogue contient cinq exemples dans chacune des quatre catégories. Les suivis et les photos sont conservés dans IndexedDB sur ce navigateur et cet appareil.
 
+La première modification du catalogue demande de créer un mot de passe d’au moins 8 caractères; seule son empreinte est conservée sur cet appareil.
+
 ## Synchronisation Google Sheets et Drive
 
 La version Apps Script enregistre les suivis dans une feuille Google Sheets et les photos dans des dossiers Drive classés par catégorie. L’accès web est limité au compte qui déploie l’application. Le viewport mobile est ajouté par `doGet()` dans `Code.gs` pour que la mise en page s’adapte aussi dans Chrome sur téléphone.
@@ -13,10 +15,11 @@ La version Apps Script enregistre les suivis dans une feuille Google Sheets et l
 1. Avec Node.js installé, exécutez `node build-apps-script.js` à la racine du projet. Cela crée `apps-script/Index.html` en intégrant le HTML, le CSS et le JavaScript actuels.
 2. Ouvrez [script.google.com](https://script.google.com/) avec le compte Google qui doit conserver les données et créez un projet.
 3. Remplacez le contenu de `Code.gs` du projet par `apps-script/Code.gs`. Ajoutez un fichier HTML nommé `Index` et collez-y le contenu de `apps-script/Index.html`.
-4. Dans les paramètres du projet, affichez le fichier manifeste `appsscript.json` et remplacez son contenu par `apps-script/appsscript.json`.
-5. Choisissez **Déployer → Nouveau déploiement → Application web**. Exécutez-la en tant que vous-même et limitez l’accès à **Moi uniquement**. Déployez, autorisez l’accès demandé à Drive et Sheets, puis ouvrez l’URL fournie.
+4. Dans **Paramètres du projet → Propriétés du script**, ajoutez `adminPassword` avec un mot de passe d’au moins 8 caractères. Il protège la création, la modification et la suppression du catalogue.
+5. Affichez le fichier manifeste `appsscript.json` et remplacez son contenu par `apps-script/appsscript.json`.
+6. Choisissez **Déployer → Nouveau déploiement → Application web**. Exécutez-la en tant que vous-même et limitez l’accès à **Moi uniquement**. Déployez, autorisez l’accès demandé à Drive et Sheets, puis ouvrez l’URL fournie.
 
-Au premier chargement, l’application crée le dossier Drive `Traçabilité Vrac`, ses sous-dossiers de catégories et le classeur `Traçabilité Vrac — Suivi`. L’URL du classeur apparaît dans le pied de page de l’application.
+Au premier chargement, l’application crée le dossier Drive `Traçabilité Vrac`, ses sous-dossiers de catégories et le classeur `Traçabilité Vrac — Suivi`. Elle initialise aussi l’onglet `Catalogue`, qui conserve les catégories et les produits. L’URL du classeur apparaît dans le pied de page de l’application.
 
 Les données déjà enregistrées en mode local ne sont pas transférées automatiquement vers Google. Elles restent dans le navigateur d’origine.
 

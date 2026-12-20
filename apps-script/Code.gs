@@ -1,13 +1,8 @@
 const ROOT_FOLDER_NAME_ = "Traçabilité Vrac";
 const SPREADSHEET_NAME_ = "Traçabilité Vrac — Suivi";
 const TRACE_SHEET_NAME_ = "Traçabilité";
+const CATALOG_SHEET_NAME_ = "Catalogue";
 const PHOTO_MAX_BYTES_ = 8 * 1024 * 1024;
-const CATEGORY_NAMES_ = [
-  "Fruits secs",
-  "Flocons / Muesli / Krounchy",
-  "Biscuits / Chocolat / Sucre",
-  "Graines / Légumineuses"
-];
 const TRACE_HEADERS_ = [
   "ID suivi",
   "ID produit",
@@ -22,6 +17,7 @@ const TRACE_HEADERS_ = [
   "Lien photo Drive",
   "Plus de boîtes en stock"
 ];
+const CATALOG_HEADERS_ = ["Type", "ID produit", "Nom", "Catégorie", "Créé le"];
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile("Index")
@@ -29,12 +25,190 @@ function doGet() {
     .addMetaTag("viewport", "width=device-width, initial-scale=1");
 }
 
-function getCloudData() {
+function verifyAdminPassword(adminPassword) {
+  requireAdmin_(adminPassword);
+  return true;
+}
+
+function requireAdmin_(adminPassword) {
+  const expected = PropertiesService.getScriptProperties().getProperty("adminPassword");
+  if (!expected) {
+    throw new Error("Le mot de passe admin n’est pas configuré dans les propriétés du script.");
+  }
+  if (expected.length < 8) {
+    throw new Error("Le mot de passe admin doit contenir au moins 8 caractères.");
+  }
+  if (typeof adminPassword !== "string" || adminPassword !== expected) {
+    throw new Error("Mot de passe incorrect.");
+  }
+}
+
+function getCloudData(defaultCategories, defaultProducts) {
   const storage = getStorage_();
+  const catalog = initializeCatalog_(storage.spreadsheet, defaultCategories, defaultProducts);
+  catalog.categories.forEach(category => getCategoryFolder_(storage.rootFolder, category));
   return {
     spreadsheetUrl: storage.spreadsheet.getUrl(),
-    traces: readTraces_(storage.sheet)
+    traces: readTraces_(storage.sheet),
+    categories: catalog.categories,
+    products: catalog.products
   };
+}
+
+function addCategory(categoryName, adminPassword) {
+  requireAdmin_(adminPassword);
+  const name = normalizeCatalogName_(categoryName, "Le nom de la catégorie", 80);
+  const storage = getStorage_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getCatalogSheet_(storage.spreadsheet);
+    const catalog = readCatalog_(sheet);
+    if (catalog.categories.some(category => category.toLowerCase() === name.toLowerCase())) {
+      throw new Error("Cette catégorie existe déjà.");
+    }
+    appendCatalogRow_(sheet, ["category", "", name, "", ""]);
+    return name;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function addProduct(productName, category, adminPassword) {
+  requireAdmin_(adminPassword);
+  const name = normalizeCatalogName_(productName, "Le nom du produit", 100);
+  const storage = getStorage_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getCatalogSheet_(storage.spreadsheet);
+    const catalog = readCatalog_(sheet);
+    if (catalog.categories.indexOf(category) === -1) throw new Error("Catégorie de produit inconnue.");
+    if (catalog.products.some(product => product.category === category
+      && product.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error("Ce produit existe déjà dans cette catégorie.");
+    }
+    const highestId = catalog.products.reduce((highest, product) => {
+      const match = /^product-(\d+)$/.exec(product.id);
+      return match ? Math.max(highest, Number(match[1])) : highest;
+    }, 0);
+    const product = { id: `product-${highestId + 1}`, category, name, createdAt: new Date().toISOString(), traces: [] };
+    appendCatalogRow_(sheet, ["product", product.id, product.name, product.category, product.createdAt]);
+    return product;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function updateCategory(previousName, categoryName, adminPassword) {
+  requireAdmin_(adminPassword);
+  const oldName = normalizeCatalogName_(previousName, "Le nom de la catégorie", 80);
+  const newName = normalizeCatalogName_(categoryName, "Le nom de la catégorie", 80);
+  const storage = getStorage_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getCatalogSheet_(storage.spreadsheet);
+    const catalog = readCatalog_(sheet);
+    if (catalog.categories.indexOf(oldName) === -1) throw new Error("Cette catégorie est introuvable.");
+    if (catalog.categories.some(category => category !== oldName
+      && category.toLowerCase() === newName.toLowerCase())) {
+      throw new Error("Cette catégorie existe déjà.");
+    }
+    const range = sheet.getRange(2, 1, sheet.getLastRow() - 1, CATALOG_HEADERS_.length);
+    const rows = range.getDisplayValues();
+    rows.forEach(row => {
+      if (row[0] === "category" && row[2] === oldName) row[2] = newName;
+      if (row[0] === "product" && row[3] === oldName) row[3] = newName;
+    });
+    range.setNumberFormat("@");
+    range.setValues(rows);
+    return newName;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function updateProduct(productId, productName, category, adminPassword) {
+  requireAdmin_(adminPassword);
+  if (!/^product-\d+$/.test(productId || "")) throw new Error("Le produit sélectionné est invalide.");
+  const name = normalizeCatalogName_(productName, "Le nom du produit", 100);
+  const storage = getStorage_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getCatalogSheet_(storage.spreadsheet);
+    const catalog = readCatalog_(sheet);
+    const existing = catalog.products.find(product => product.id === productId);
+    if (!existing) throw new Error("Le produit sélectionné est introuvable.");
+    if (catalog.categories.indexOf(category) === -1) throw new Error("Catégorie de produit inconnue.");
+    if (catalog.products.some(product => product.id !== productId && product.category === category
+      && product.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error("Ce produit existe déjà dans cette catégorie.");
+    }
+    const range = sheet.getRange(2, 1, sheet.getLastRow() - 1, CATALOG_HEADERS_.length);
+    const rows = range.getDisplayValues();
+    const rowIndex = rows.findIndex(row => row[0] === "product" && row[1] === productId);
+    if (rowIndex < 0) throw new Error("Le produit sélectionné est introuvable.");
+    rows[rowIndex][2] = name;
+    rows[rowIndex][3] = category;
+    range.setNumberFormat("@");
+    range.setValues(rows);
+    return { id: productId, name, category, createdAt: existing.createdAt, traces: [] };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteProduct(productId, adminPassword) {
+  requireAdmin_(adminPassword);
+  if (!/^product-\d+$/.test(productId || "")) throw new Error("Le produit sélectionné est invalide.");
+  const storage = getStorage_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getCatalogSheet_(storage.spreadsheet);
+    const catalog = readCatalog_(sheet);
+    if (!catalog.products.some(product => product.id === productId)) {
+      throw new Error("Le produit sélectionné est introuvable.");
+    }
+    if (readTraces_(storage.sheet).some(trace => trace.productId === productId)) {
+      throw new Error("La suppression est bloquée car ce produit possède un historique.");
+    }
+    const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, CATALOG_HEADERS_.length).getDisplayValues();
+    const rowIndex = rows.findIndex(row => row[0] === "product" && row[1] === productId);
+    if (rowIndex < 0) throw new Error("Le produit sélectionné est introuvable.");
+    sheet.deleteRow(rowIndex + 2);
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteCategory(categoryName, adminPassword) {
+  requireAdmin_(adminPassword);
+  const name = normalizeCatalogName_(categoryName, "Le nom de la catégorie", 80);
+  const storage = getStorage_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getCatalogSheet_(storage.spreadsheet);
+    const catalog = readCatalog_(sheet);
+    if (catalog.categories.indexOf(name) === -1) throw new Error("Cette catégorie est introuvable.");
+    if (catalog.products.some(product => product.category === name)) {
+      throw new Error("Supprimez ou déplacez d’abord les produits de cette catégorie.");
+    }
+    if (readTraces_(storage.sheet).some(trace => trace.category === name)) {
+      throw new Error("La catégorie est encore associée à un historique.");
+    }
+    const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, CATALOG_HEADERS_.length).getDisplayValues();
+    const rowIndex = rows.findIndex(row => row[0] === "category" && row[2] === name);
+    if (rowIndex < 0) throw new Error("Cette catégorie est introuvable.");
+    sheet.deleteRow(rowIndex + 2);
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function getTracePhotoData(traceId) {
@@ -56,8 +230,9 @@ function getTracePhotoData(traceId) {
 }
 
 function addTrace(payload) {
-  validateTrace_(payload);
   const storage = getStorage_();
+  const catalog = readCatalog_(getCatalogSheet_(storage.spreadsheet));
+  validateTrace_(payload, catalog);
   if (findTraceRow_(storage.sheet, payload.id)) {
     throw new Error("Cette fiche de traçabilité existe déjà.");
   }
@@ -151,6 +326,29 @@ function deleteTracePhoto(traceId, today) {
   return true;
 }
 
+function deleteTrace(productId, traceId) {
+  const storage = getStorage_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const rowNumber = findTraceRow_(storage.sheet, traceId);
+    if (!rowNumber) throw new Error("La fiche de traçabilité est introuvable.");
+    const row = storage.sheet.getRange(rowNumber, 1, 1, TRACE_HEADERS_.length).getDisplayValues()[0];
+    if (row[1] !== productId) throw new Error("Cette fiche ne correspond pas au produit sélectionné.");
+    const file = row[9] ? DriveApp.getFileById(row[9]) : null;
+    if (file) file.setTrashed(true);
+    try {
+      storage.sheet.deleteRow(rowNumber);
+    } catch (error) {
+      if (file) file.setTrashed(false);
+      throw error;
+    }
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function getStorage_() {
   const properties = PropertiesService.getScriptProperties();
   let rootFolder;
@@ -203,7 +401,6 @@ function getStorage_() {
     }
   }
 
-  CATEGORY_NAMES_.forEach(category => getCategoryFolder_(rootFolder, category));
   return { rootFolder, spreadsheet, sheet };
 }
 
@@ -218,8 +415,95 @@ function migrateLegacyStock_(sheet) {
   stockRange.setValues(stockValues);
 }
 
+function getCatalogSheet_(spreadsheet) {
+  let sheet = spreadsheet.getSheetByName(CATALOG_SHEET_NAME_);
+  if (!sheet) sheet = spreadsheet.insertSheet(CATALOG_SHEET_NAME_);
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, CATALOG_HEADERS_.length).setValues([CATALOG_HEADERS_]);
+    sheet.setFrozenRows(1);
+    sheet.getRange(1, 1, 1, CATALOG_HEADERS_.length).setFontWeight("bold");
+  } else {
+    const headerRange = sheet.getRange(1, 1, 1, CATALOG_HEADERS_.length);
+    const headers = headerRange.getDisplayValues()[0];
+    const lastIndex = CATALOG_HEADERS_.length - 1;
+    if (!headers[lastIndex]
+      && headers.slice(0, lastIndex).join("|") === CATALOG_HEADERS_.slice(0, lastIndex).join("|")) {
+      headerRange.setValues([CATALOG_HEADERS_]);
+      headerRange.setFontWeight("bold");
+      headers[lastIndex] = CATALOG_HEADERS_[lastIndex];
+    }
+    if (headers.join("|") !== CATALOG_HEADERS_.join("|")) {
+      throw new Error("La structure de la feuille Catalogue est inattendue.");
+    }
+  }
+  return sheet;
+}
+
+function initializeCatalog_(spreadsheet, defaultCategories, defaultProducts) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getCatalogSheet_(spreadsheet);
+    if (sheet.getLastRow() < 2) {
+      const categories = [];
+      (Array.isArray(defaultCategories) ? defaultCategories : []).forEach(category => {
+        const name = normalizeCatalogName_(category, "Le nom de la catégorie", 80);
+        if (!categories.some(existing => existing.toLowerCase() === name.toLowerCase())) categories.push(name);
+      });
+      const rows = categories.map(category => ["category", "", category, "", ""]);
+      (Array.isArray(defaultProducts) ? defaultProducts : []).forEach(product => {
+        if (!product || !/^product-\d+$/.test(product.id || "")) {
+          throw new Error("Un produit initial du catalogue est invalide.");
+        }
+        const name = normalizeCatalogName_(product.name, "Le nom du produit", 100);
+        if (categories.indexOf(product.category) === -1) {
+          throw new Error("La catégorie d’un produit initial est inconnue.");
+        }
+        rows.push(["product", product.id, name, product.category, product.createdAt || ""]);
+      });
+      if (rows.length) {
+        sheet.getRange(2, 1, rows.length, CATALOG_HEADERS_.length).setNumberFormat("@");
+        sheet.getRange(2, 1, rows.length, CATALOG_HEADERS_.length).setValues(rows);
+      }
+    }
+    return readCatalog_(sheet);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function readCatalog_(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return { categories: [], products: [] };
+  const rows = sheet.getRange(2, 1, lastRow - 1, CATALOG_HEADERS_.length).getDisplayValues();
+  const categories = [];
+  const products = [];
+  rows.forEach(row => {
+    if (row[0] === "category" && row[2] && categories.indexOf(row[2]) === -1) {
+      categories.push(row[2]);
+    } else if (row[0] === "product" && row[1] && row[2] && row[3]) {
+      products.push({ id: row[1], name: row[2], category: row[3], createdAt: row[4] || "", traces: [] });
+    }
+  });
+  return { categories, products };
+}
+
+function appendCatalogRow_(sheet, values) {
+  const range = sheet.getRange(sheet.getLastRow() + 1, 1, 1, CATALOG_HEADERS_.length);
+  range.setNumberFormat("@");
+  range.setValues([values]);
+}
+
+function normalizeCatalogName_(value, label, maxLength) {
+  if (typeof value !== "string") throw new Error(`${label} est invalide.`);
+  const name = value.normalize("NFC").trim().replace(/\s+/g, " ");
+  if (!name || name.length > maxLength || /[\u0000-\u001f]/.test(name)) {
+    throw new Error(`${label} est invalide.`);
+  }
+  return name;
+}
+
 function getCategoryFolder_(rootFolder, category) {
-  if (CATEGORY_NAMES_.indexOf(category) === -1) throw new Error("Catégorie de produit inconnue.");
   const properties = PropertiesService.getScriptProperties();
   const propertyKey = `categoryFolder_${category}`;
   const folderId = properties.getProperty(propertyKey);
@@ -255,14 +539,18 @@ function createPhotoFile_(category, productName, photoName, photoDataUrl) {
   }
 }
 
-function validateTrace_(payload) {
+function validateTrace_(payload, catalog) {
   if (!payload || !/^[a-zA-Z0-9_-]+$/.test(payload.id || "")) {
     throw new Error("L’identifiant du suivi est invalide.");
   }
-  if (!/^product-\d+$/.test(payload.productId || "") || !payload.productName) {
+  const product = catalog.products.find(item => item.id === payload.productId);
+  if (!/^product-\d+$/.test(payload.productId || "") || !product) {
     throw new Error("Le produit sélectionné est invalide.");
   }
-  if (CATEGORY_NAMES_.indexOf(payload.category) === -1) throw new Error("Catégorie de produit inconnue.");
+  if (product.name !== payload.productName || product.category !== payload.category) {
+    throw new Error("Les informations du produit sélectionné sont invalides.");
+  }
+  if (catalog.categories.indexOf(payload.category) === -1) throw new Error("Catégorie de produit inconnue.");
   if (!isIsoDate_(payload.recordedOn) || !payload.createdAt) throw new Error("La date du suivi est invalide.");
   if (payload.status !== "open" && payload.status !== "finished") throw new Error("L’état du suivi est invalide.");
   if (!isIsoDate_(payload.finished)) {

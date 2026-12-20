@@ -37,19 +37,37 @@ const DB_NAME = "vrac-tracabilite";
 const STORE_NAME = "appState";
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 const MAX_CLOUD_PHOTO_PREVIEWS = 3;
+const NEW_PRODUCT_DAYS = 7;
+const CATEGORY_SORT_STORAGE_KEY = "vrac-category-sort";
+const LOCAL_ADMIN_PASSWORD_STORAGE_KEY = "catalogPasswordHash";
 let products = [];
+let categories = CATEGORIES.slice();
 let selectedCategory = "all";
 let selectedStatus = "all";
 let selectedDateFilter = "all";
+let adminPassword = "";
+let categorySort = readCategorySort();
 let toastTimer;
 let spreadsheetUrl = "";
+let photoPreviewCleanup = null;
 
 const elements = {
   productCount: document.querySelector("#product-count"),
   outOfStockCount: document.querySelector("#out-of-stock-count"),
   resultsCount: document.querySelector("#results-count"),
   filters: document.querySelector("#category-filters"),
+  addProduct: document.querySelector("#add-product-button"),
+  addCategory: document.querySelector("#add-category-button"),
+  manageCategories: document.querySelector("#manage-categories-button"),
   statusFilters: document.querySelector("#status-filters"),
+  categorySort: document.querySelector("#category-sort"),
+  categorySortButton: document.querySelector("#category-sort-button"),
+  categoryActionsButton: document.querySelector("#category-actions-button"),
+  categoryActionsMenu: document.querySelector("#category-actions-menu"),
+  filtersButton: document.querySelector("#filters-button"),
+  filtersCount: document.querySelector("#filters-count"),
+  filterPanel: document.querySelector("#filter-panel"),
+  resetFilters: document.querySelector("#reset-filters-button"),
   dateFilter: document.querySelector("#date-filter"),
   customDateRange: document.querySelector("#custom-date-range"),
   customDateStart: document.querySelector("#custom-date-start"),
@@ -91,9 +109,10 @@ function openDatabase() {
 
 async function loadProducts() {
   if (isAppsScript()) {
-    const cloudData = await callAppsScript("getCloudData");
+    const cloudData = await callAppsScript("getCloudData", CATEGORIES, SEED_PRODUCTS);
     spreadsheetUrl = cloudData.spreadsheetUrl;
-    return SEED_PRODUCTS.map(product => ({
+    categories = cloudData.categories;
+    return cloudData.products.map(product => ({
       ...product,
       traces: cloudData.traces.filter(trace => trace.productId === product.id)
     }));
@@ -101,21 +120,37 @@ async function loadProducts() {
 
   const db = await openDatabase();
   let stored;
+  let storedCategories;
   try {
-    stored = await new Promise((resolve, reject) => {
-      const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get("products");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error || new Error("Impossible de lire les produits."));
-    });
+    const store = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME);
+    [stored, storedCategories] = await Promise.all([
+      new Promise((resolve, reject) => {
+        const request = store.get("products");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error || new Error("Impossible de lire les produits."));
+      }),
+      new Promise((resolve, reject) => {
+        const request = store.get("categories");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error || new Error("Impossible de lire les catégories."));
+      })
+    ]);
   } finally {
     db.close();
   }
   if (!stored) {
+    categories = Array.isArray(storedCategories) ? storedCategories.slice() : CATEGORIES.slice();
     await saveProducts(SEED_PRODUCTS);
+    if (!storedCategories) await saveCategories(categories);
     return SEED_PRODUCTS.map(product => ({ ...product, traces: [] }));
   }
   const migrated = normalizeProducts(stored);
   if (migrated.changed) await saveProducts(migrated.products);
+  categories = Array.isArray(storedCategories) ? storedCategories.slice() : CATEGORIES.slice();
+  migrated.products.forEach(product => {
+    if (!categories.includes(product.category)) categories.push(product.category);
+  });
+  if (!storedCategories || categories.length !== storedCategories.length) await saveCategories(categories);
   return migrated.products;
 }
 
@@ -134,9 +169,41 @@ async function saveProducts(nextProducts) {
   }
 }
 
+async function saveCategories(nextCategories) {
+  const db = await openDatabase();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, "readwrite");
+      transaction.objectStore(STORE_NAME).put(nextCategories, "categories");
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error("Impossible d’enregistrer les catégories."));
+      transaction.onabort = () => reject(transaction.error || new Error("Impossible d’enregistrer les catégories."));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function saveCatalog(nextProducts, nextCategories) {
+  const db = await openDatabase();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, "readwrite");
+      const store = transaction.objectStore(STORE_NAME);
+      store.put(nextProducts, "products");
+      store.put(nextCategories, "categories");
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error("Impossible d’enregistrer le catalogue."));
+      transaction.onabort = () => reject(transaction.error || new Error("Impossible d’enregistrer le catalogue."));
+    });
+  } finally {
+    db.close();
+  }
+}
+
 function renderFilters() {
   elements.filters.replaceChildren();
-  [["Toutes les catégories", "all"], ...CATEGORIES.map(category => [category, category])].forEach(([label, category]) => {
+  [["Toutes les catégories", "all"], ...sortCategoriesForDisplay(categories).map(category => [category, category])].forEach(([label, category]) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `filter-chip${selectedCategory === category ? " active" : ""}`;
@@ -282,6 +349,7 @@ function normalizeProducts(storedProducts) {
 }
 
 function renderProducts() {
+  if (categorySort === "activity") renderFilters();
   const query = elements.search.value.trim().toLocaleLowerCase("fr");
   const today = localDateString();
   const weekStartDate = new Date();
@@ -310,45 +378,789 @@ function renderProducts() {
   });
 
   elements.grid.replaceChildren();
-  filtered.forEach(product => {
-    const trace = latestTrace(product);
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "product-card";
-    card.setAttribute("aria-label", `${product.name}, ${trace ? trace.outOfStock ? "aucun stock" : "en stock" : "aucune traçabilité"}`);
-
-    const top = document.createElement("span");
-    top.className = "card-top";
-    const category = document.createElement("span");
-    category.className = "card-category";
-    category.textContent = product.category;
-    const arrow = document.createElement("span");
-    arrow.className = "card-arrow";
-    arrow.setAttribute("aria-hidden", "true");
-    arrow.textContent = "↗";
-    top.append(category, arrow);
-
-    const name = document.createElement("span");
-    name.className = "card-name";
-    name.textContent = product.name;
-    const meta = document.createElement("span");
-    meta.className = "card-meta";
-    const dot = document.createElement("span");
-    dot.className = `mini-dot${trace && !trace.outOfStock ? " active" : ""}`;
-    const status = document.createElement("span");
-    status.textContent = trace
-      ? `${trace.outOfStock ? "Sans stock" : "En stock"} · boîte terminée le ${formatDate(trace.finished || trace.recordedOn)}`
-      : "Aucune traçabilité";
-    meta.append(dot, status);
-    card.append(top, name, meta);
-    card.addEventListener("click", () => showHistory(product.id));
-    elements.grid.append(card);
+  const groupOrder = [...categories, ...new Set(filtered.map(product => product.category))]
+    .filter((category, index, list) => list.indexOf(category) === index);
+  sortCategoriesForDisplay(groupOrder).forEach(categoryName => {
+    const groupProducts = filtered
+      .filter(product => product.category === categoryName)
+      .sort((a, b) => compareNames(a.name, b.name));
+    if (!groupProducts.length) return;
+    const group = document.createElement("section");
+    group.className = "category-group";
+    const groupHeading = document.createElement("h3");
+    groupHeading.className = "category-group-title";
+    const groupName = document.createElement("span");
+    groupName.textContent = categoryName;
+    const groupCount = document.createElement("span");
+    groupCount.className = "category-group-count";
+    groupCount.textContent = `${groupProducts.length} ${groupProducts.length === 1 ? "produit" : "produits"}`;
+    if (categorySort === "activity") {
+      const { traceCount } = categoryActivity(categoryName);
+      groupCount.textContent += ` · ${traceCount} ${traceCount <= 1 ? "suivi" : "suivis"}`;
+    }
+    groupHeading.append(groupName, groupCount);
+    const groupGrid = document.createElement("div");
+    groupGrid.className = "product-grid";
+    groupProducts.forEach(product => groupGrid.append(makeProductCard(product)));
+    group.append(groupHeading, groupGrid);
+    elements.grid.append(group);
   });
 
   elements.productCount.textContent = String(products.length);
   elements.outOfStockCount.textContent = String(products.filter(product => latestTrace(product)?.outOfStock).length);
   elements.resultsCount.textContent = `${filtered.length} ${filtered.length === 1 ? "produit" : "produits"}`;
   elements.emptyState.hidden = filtered.length !== 0;
+  updateFilterIndicator();
+}
+
+function compareNames(a, b) {
+  return a.localeCompare(b, "fr", { sensitivity: "base", numeric: true });
+}
+
+function sortedCategories() {
+  return categories.slice().sort(compareNames);
+}
+
+function categoryActivity(category) {
+  let traceCount = 0;
+  let lastTraceAt = "";
+  products.forEach(product => {
+    if (product.category !== category) return;
+    traceCount += product.traces.length;
+    product.traces.forEach(trace => {
+      if ((trace.createdAt || "") > lastTraceAt) lastTraceAt = trace.createdAt;
+    });
+  });
+  return { traceCount, lastTraceAt };
+}
+
+function sortCategoriesForDisplay(list) {
+  if (categorySort !== "activity") return list.slice().sort(compareNames);
+  const activity = new Map(list.map(category => [category, categoryActivity(category)]));
+  return list.slice().sort((a, b) => {
+    const activityA = activity.get(a);
+    const activityB = activity.get(b);
+    return activityB.traceCount - activityA.traceCount
+      || activityB.lastTraceAt.localeCompare(activityA.lastTraceAt)
+      || compareNames(a, b);
+  });
+}
+
+function readCategorySort() {
+  try {
+    return localStorage.getItem(CATEGORY_SORT_STORAGE_KEY) === "activity" ? "activity" : "alpha";
+  } catch {
+    return "alpha";
+  }
+}
+
+function renderCategorySort() {
+  const options = [
+    ["Ordre alphabétique (A → Z)", "alpha"],
+    ["Plus actives d’abord", "activity"]
+  ];
+  elements.categorySort.replaceChildren();
+  const caption = document.createElement("p");
+  caption.className = "sort-menu-caption";
+  caption.textContent = "Ordre des catégories";
+  elements.categorySort.append(caption);
+  options.forEach(([label, value]) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = `sort-menu-item${categorySort === value ? " active" : ""}`;
+    item.setAttribute("role", "menuitemradio");
+    item.setAttribute("aria-checked", String(categorySort === value));
+    const check = document.createElement("span");
+    check.className = "sort-menu-check";
+    check.setAttribute("aria-hidden", "true");
+    check.textContent = categorySort === value ? "✓" : "";
+    item.append(check, document.createTextNode(label));
+    if (value === "activity") item.title = "Catégories avec le plus de suivis en premier";
+    item.addEventListener("click", () => {
+      categorySort = value;
+      try {
+        localStorage.setItem(CATEGORY_SORT_STORAGE_KEY, value);
+      } catch {
+        // Le choix reste valable pour cette session.
+      }
+      renderCategorySort();
+      renderFilters();
+      renderProducts();
+      toggleSortMenu(false);
+    });
+    elements.categorySort.append(item);
+  });
+  elements.categorySortButton.classList.toggle("active", categorySort !== "alpha");
+}
+
+function dropdownMenus() {
+  return [
+    { button: elements.categorySortButton, list: elements.categorySort },
+    { button: elements.categoryActionsButton, list: elements.categoryActionsMenu }
+  ];
+}
+
+function setMenuOpen(menu, open) {
+  if (open) dropdownMenus().forEach(other => other !== menu && setMenuOpen(other, false));
+  menu.list.hidden = !open;
+  menu.button.setAttribute("aria-expanded", String(open));
+  if (open) (menu.list.querySelector(".sort-menu-item.active") || menu.list.querySelector(".sort-menu-item"))?.focus();
+}
+
+function closeMenus() {
+  dropdownMenus().forEach(menu => setMenuOpen(menu, false));
+}
+
+function toggleSortMenu(open = elements.categorySort.hidden) {
+  setMenuOpen(dropdownMenus()[0], open);
+}
+
+function setFilterPanelOpen(open) {
+  elements.filterPanel.hidden = !open;
+  elements.filtersButton.setAttribute("aria-expanded", String(open));
+}
+
+function activeFilterCount() {
+  return [selectedCategory !== "all", selectedStatus !== "all", selectedDateFilter !== "all"]
+    .filter(Boolean).length;
+}
+
+function updateFilterIndicator() {
+  const count = activeFilterCount();
+  elements.filtersCount.hidden = count === 0;
+  elements.filtersCount.textContent = String(count);
+  elements.filtersButton.classList.toggle("active", count > 0);
+  elements.filtersButton.setAttribute("aria-label", count ? `Filtres, ${count} actif${count > 1 ? "s" : ""}` : "Filtres");
+  elements.resetFilters.disabled = count === 0;
+}
+
+function resetFilters() {
+  selectedCategory = "all";
+  selectedStatus = "all";
+  selectedDateFilter = "all";
+  elements.dateFilter.value = "all";
+  elements.customDateRange.hidden = true;
+  renderFilters();
+  renderStatusFilters();
+  renderProducts();
+}
+
+function isNewProduct(product) {
+  const createdAt = Date.parse(product.createdAt || "");
+  return Number.isFinite(createdAt) && Date.now() - createdAt < NEW_PRODUCT_DAYS * 24 * 60 * 60 * 1000;
+}
+
+function makeProductCard(product) {
+  const trace = latestTrace(product);
+  const isNew = isNewProduct(product);
+  const card = document.createElement("button");
+  card.type = "button";
+  card.className = `product-card${isNew ? " is-new" : ""}`;
+  card.setAttribute("aria-label", `${product.name}${isNew ? ", nouveau" : ""}, ${trace ? trace.outOfStock ? "aucun stock" : "en stock" : "aucune traçabilité"}`);
+
+  const top = document.createElement("span");
+  top.className = "card-top";
+  if (isNew) {
+    const badge = document.createElement("span");
+    badge.className = "card-badge";
+    badge.setAttribute("aria-hidden", "true");
+    badge.textContent = "Nouveau";
+    top.append(badge);
+  }
+  const arrow = document.createElement("span");
+  arrow.className = "card-arrow";
+  arrow.setAttribute("aria-hidden", "true");
+  arrow.textContent = "↗";
+  top.append(arrow);
+
+  const name = document.createElement("span");
+  name.className = "card-name";
+  name.textContent = product.name;
+  const meta = document.createElement("span");
+  meta.className = "card-meta";
+  const dot = document.createElement("span");
+  dot.className = `mini-dot${trace && !trace.outOfStock ? " active" : ""}`;
+  const status = document.createElement("span");
+  status.textContent = trace
+    ? `${trace.outOfStock ? "Sans stock" : "En stock"} · boîte terminée le ${formatDate(trace.finished || trace.recordedOn)}`
+    : "Aucune traçabilité";
+  meta.append(dot, status);
+  card.append(top, name, meta);
+  card.addEventListener("click", () => showHistory(product.id));
+  return card;
+}
+
+function catalogFormHeading(titleText, subtitleText) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "modal-heading";
+  const eyebrow = document.createElement("p");
+  eyebrow.className = "eyebrow";
+  eyebrow.textContent = "CATALOGUE";
+  const title = document.createElement("h2");
+  title.id = "modal-title";
+  title.textContent = titleText;
+  const description = document.createElement("p");
+  description.className = "modal-subtitle";
+  description.textContent = subtitleText;
+  wrapper.append(eyebrow, title, description);
+  return wrapper;
+}
+
+function makeCatalogTextField(labelText, name, placeholder, maxLength) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  const label = document.createElement("label");
+  label.htmlFor = `catalog-${name}`;
+  label.textContent = labelText;
+  const input = document.createElement("input");
+  input.id = `catalog-${name}`;
+  input.name = name;
+  input.type = "text";
+  input.placeholder = placeholder;
+  input.maxLength = maxLength;
+  input.required = true;
+  wrapper.append(label, input);
+  return wrapper;
+}
+
+function makeCategorySelect() {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  const label = document.createElement("label");
+  label.htmlFor = "catalog-category";
+  label.textContent = "Catégorie *";
+  const select = document.createElement("select");
+  select.id = "catalog-category";
+  select.name = "category";
+  select.required = true;
+  sortedCategories().forEach(category => {
+    const option = document.createElement("option");
+    option.value = category;
+    option.textContent = category;
+    select.append(option);
+  });
+  wrapper.append(label, select);
+  return wrapper;
+}
+
+function normalizeCatalogName(value) {
+  return value.normalize("NFC").trim().replace(/\s+/g, " ");
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function readLocalAdminPasswordHash() {
+  const db = await openDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction(STORE_NAME, "readonly")
+        .objectStore(STORE_NAME).get(LOCAL_ADMIN_PASSWORD_STORAGE_KEY);
+      request.onsuccess = () => resolve(request.result || "");
+      request.onerror = () => reject(request.error || new Error("Impossible de lire la configuration du catalogue."));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function saveLocalAdminPasswordHash(hash) {
+  const db = await openDatabase();
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, "readwrite");
+      transaction.objectStore(STORE_NAME).put(hash, LOCAL_ADMIN_PASSWORD_STORAGE_KEY);
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error("Impossible d’enregistrer le mot de passe."));
+      transaction.onabort = () => reject(transaction.error || new Error("Impossible d’enregistrer le mot de passe."));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function withAdminAccess(action, onCancel = closeModal) {
+  if (adminPassword) {
+    action();
+    return;
+  }
+
+  let localPasswordHash = "";
+  try {
+    if (!isAppsScript()) localPasswordHash = await readLocalAdminPasswordHash();
+  } catch (error) {
+    showToast(`Impossible d’ouvrir la gestion du catalogue. ${error.message}`);
+    return;
+  }
+  const isSettingPassword = !isAppsScript() && !localPasswordHash;
+  elements.modalContent.replaceChildren(catalogFormHeading(
+    isSettingPassword ? "Créer un mot de passe" : "Accès protégé",
+    isSettingPassword
+      ? "Créez un mot de passe d’au moins 8 caractères pour protéger les modifications sur cet appareil."
+      : "Saisissez le mot de passe configuré pour modifier les produits et les catégories."
+  ));
+  const form = document.createElement("form");
+  form.className = "trace-form";
+  form.noValidate = true;
+  const field = makeCatalogTextField("Mot de passe *", "password", "", 100);
+  const input = field.querySelector("input");
+  input.type = "password";
+  input.autocomplete = isSettingPassword ? "new-password" : "current-password";
+  if (isSettingPassword) input.minLength = 8;
+  form.append(field);
+  let confirmation;
+  if (isSettingPassword) {
+    confirmation = makeCatalogTextField("Confirmer le mot de passe *", "confirmPassword", "", 100);
+    const confirmInput = confirmation.querySelector("input");
+    confirmInput.type = "password";
+    confirmInput.autocomplete = "new-password";
+    confirmInput.minLength = 8;
+    form.append(confirmation);
+  }
+  const error = document.createElement("p");
+  error.className = "form-error";
+  error.hidden = true;
+  error.setAttribute("role", "alert");
+  const footer = document.createElement("div");
+  footer.className = "form-footer";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary-button";
+  cancel.textContent = "Annuler";
+  cancel.addEventListener("click", onCancel);
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "primary-button";
+  submit.textContent = isSettingPassword ? "Créer le mot de passe" : "Déverrouiller";
+  footer.append(cancel, submit);
+  form.append(error, footer);
+  elements.modalContent.append(form);
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    error.hidden = true;
+    const password = input.value;
+    if (!password) {
+      showFormError(error, "Saisissez le mot de passe.");
+      return;
+    }
+    if (isSettingPassword && password.length < 8) {
+      showFormError(error, "Le mot de passe doit contenir au moins 8 caractères.");
+      return;
+    }
+    if (isSettingPassword && password !== confirmation.querySelector("input").value) {
+      showFormError(error, "Les deux mots de passe ne correspondent pas.");
+      return;
+    }
+
+    submit.disabled = true;
+    submit.textContent = isSettingPassword ? "Création…" : "Vérification…";
+    try {
+      let authorized;
+      if (isSettingPassword) {
+        await saveLocalAdminPasswordHash(await sha256Hex(password));
+        authorized = true;
+      } else if (isAppsScript()) {
+        try {
+          authorized = await callAppsScript("verifyAdminPassword", password);
+        } catch (verifyError) {
+          if (verifyError.message === "Mot de passe incorrect.") authorized = false;
+          else throw verifyError;
+        }
+      } else {
+        authorized = await sha256Hex(password) === localPasswordHash;
+      }
+      if (authorized) {
+        adminPassword = password;
+        action();
+        return;
+      }
+      showFormError(error, "Mot de passe incorrect.");
+      input.select();
+    } catch (verifyError) {
+      showFormError(error, `Impossible de vérifier le mot de passe. ${verifyError.message}`);
+    }
+    submit.disabled = false;
+    submit.textContent = isSettingPassword ? "Créer le mot de passe" : "Déverrouiller";
+  });
+  openModal();
+  input.focus();
+}
+
+function showAddCategoryForm() {
+  elements.modalContent.replaceChildren(catalogFormHeading(
+    "Ajouter une catégorie",
+    "Créez une catégorie pour organiser vos produits."
+  ));
+  const form = document.createElement("form");
+  form.className = "trace-form";
+  form.noValidate = true;
+  const nameField = makeCatalogTextField("Nom de la catégorie *", "name", "Ex. Épices", 80);
+  const error = document.createElement("p");
+  error.className = "form-error";
+  error.hidden = true;
+  error.setAttribute("role", "alert");
+  const footer = document.createElement("div");
+  footer.className = "form-footer";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary-button";
+  cancel.textContent = "Annuler";
+  cancel.addEventListener("click", closeModal);
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "primary-button";
+  submit.textContent = "Ajouter la catégorie";
+  footer.append(cancel, submit);
+  form.append(nameField, error, footer);
+  elements.modalContent.append(form);
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    error.hidden = true;
+    const name = normalizeCatalogName(form.elements.name.value);
+    if (!name) {
+      showFormError(error, "Indiquez le nom de la catégorie.");
+      return;
+    }
+    if (categories.some(category => category.toLocaleLowerCase("fr") === name.toLocaleLowerCase("fr"))) {
+      showFormError(error, "Cette catégorie existe déjà.");
+      return;
+    }
+    submit.disabled = true;
+    submit.textContent = "Enregistrement…";
+    try {
+      const savedCategory = isAppsScript()
+        ? await callAppsScript("addCategory", name, adminPassword)
+        : name;
+      const updatedCategories = [...categories, savedCategory];
+      if (!isAppsScript()) await saveCategories(updatedCategories);
+      categories = updatedCategories;
+      renderFilters();
+      renderProducts();
+      closeModal();
+      showToast("Catégorie ajoutée.");
+    } catch (saveError) {
+      showFormError(error, `Impossible d’ajouter la catégorie. ${saveError.message}`);
+      submit.disabled = false;
+      submit.textContent = "Ajouter la catégorie";
+    }
+  });
+  openModal();
+}
+
+function showAddProductForm() {
+  elements.modalContent.replaceChildren(catalogFormHeading(
+    "Ajouter un produit",
+    "Ajoutez un produit au catalogue et choisissez sa catégorie."
+  ));
+  const form = document.createElement("form");
+  form.className = "trace-form";
+  form.noValidate = true;
+  const nameField = makeCatalogTextField("Nom du produit *", "name", "Ex. Noix de pécan", 100);
+  const categoryField = makeCategorySelect();
+  const error = document.createElement("p");
+  error.className = "form-error";
+  error.hidden = true;
+  error.setAttribute("role", "alert");
+  const footer = document.createElement("div");
+  footer.className = "form-footer";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary-button";
+  cancel.textContent = "Annuler";
+  cancel.addEventListener("click", closeModal);
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "primary-button";
+  submit.textContent = "Ajouter le produit";
+  footer.append(cancel, submit);
+  form.append(nameField, categoryField, error, footer);
+  elements.modalContent.append(form);
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    error.hidden = true;
+    const name = normalizeCatalogName(form.elements.name.value);
+    const category = form.elements.category.value;
+    if (!name) {
+      showFormError(error, "Indiquez le nom du produit.");
+      return;
+    }
+    if (!categories.includes(category)) {
+      showFormError(error, "Choisissez une catégorie valide.");
+      return;
+    }
+    if (products.some(product => product.category === category
+      && product.name.toLocaleLowerCase("fr") === name.toLocaleLowerCase("fr"))) {
+      showFormError(error, "Ce produit existe déjà dans cette catégorie.");
+      return;
+    }
+    submit.disabled = true;
+    submit.textContent = "Enregistrement…";
+    try {
+      const addedProduct = isAppsScript()
+        ? await callAppsScript("addProduct", name, category, adminPassword)
+        : { id: nextProductId(), category, name, createdAt: new Date().toISOString(), traces: [] };
+      const updatedProducts = [...products, addedProduct];
+      if (!isAppsScript()) await saveProducts(updatedProducts);
+      products = updatedProducts;
+      elements.search.value = "";
+      selectedCategory = "all";
+      selectedStatus = "all";
+      selectedDateFilter = "all";
+      elements.dateFilter.value = "all";
+      elements.customDateRange.hidden = true;
+      renderFilters();
+      renderStatusFilters();
+      renderProducts();
+      closeModal();
+      showToast("Produit ajouté.");
+    } catch (saveError) {
+      showFormError(error, `Impossible d’ajouter le produit. ${saveError.message}`);
+      submit.disabled = false;
+      submit.textContent = "Ajouter le produit";
+    }
+  });
+  openModal();
+}
+
+function nextProductId() {
+  const lastId = products.reduce((highest, product) => {
+    const match = /^product-(\d+)$/.exec(product.id);
+    return match ? Math.max(highest, Number(match[1])) : highest;
+  }, 0);
+  return `product-${lastId + 1}`;
+}
+
+function showEditProductForm(productId) {
+  const product = products.find(item => item.id === productId);
+  if (!product) return;
+  elements.modalContent.replaceChildren(catalogFormHeading(
+    "Modifier le produit",
+    "Les informations des anciennes traçabilités resteront inchangées."
+  ));
+  const form = document.createElement("form");
+  form.className = "trace-form";
+  form.noValidate = true;
+  const nameField = makeCatalogTextField("Nom du produit *", "name", "Ex. Noix de pécan", 100);
+  nameField.querySelector("input").value = product.name;
+  const categoryField = makeCategorySelect();
+  categoryField.querySelector("select").value = product.category;
+  const error = document.createElement("p");
+  error.className = "form-error";
+  error.hidden = true;
+  error.setAttribute("role", "alert");
+  const footer = document.createElement("div");
+  footer.className = "form-footer";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary-button";
+  cancel.textContent = "Annuler";
+  cancel.addEventListener("click", () => showHistory(productId));
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "primary-button";
+  submit.textContent = "Enregistrer";
+  footer.append(cancel, submit);
+  form.append(nameField, categoryField, error, footer);
+  elements.modalContent.append(form);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    error.hidden = true;
+    const name = normalizeCatalogName(form.elements.name.value);
+    const category = form.elements.category.value;
+    if (!name) {
+      showFormError(error, "Indiquez le nom du produit.");
+      return;
+    }
+    if (!categories.includes(category)) {
+      showFormError(error, "Choisissez une catégorie valide.");
+      return;
+    }
+    if (products.some(item => item.id !== productId && item.category === category
+      && item.name.toLocaleLowerCase("fr") === name.toLocaleLowerCase("fr"))) {
+      showFormError(error, "Ce produit existe déjà dans cette catégorie.");
+      return;
+    }
+    submit.disabled = true;
+    submit.textContent = "Enregistrement…";
+    try {
+      const savedProduct = isAppsScript()
+        ? await callAppsScript("updateProduct", productId, name, category, adminPassword)
+        : { id: productId, name, category };
+      products = products.map(item => item.id === productId
+        ? { ...item, name: savedProduct.name, category: savedProduct.category }
+        : item);
+      if (!isAppsScript()) await saveProducts(products);
+      renderProducts();
+      showHistory(productId);
+      showToast("Produit modifié.");
+    } catch (saveError) {
+      showFormError(error, `Impossible de modifier le produit. ${saveError.message}`);
+      submit.disabled = false;
+      submit.textContent = "Enregistrer";
+    }
+  });
+  openModal();
+}
+
+function showManageCategories() {
+  elements.modalContent.replaceChildren(catalogFormHeading(
+    "Gérer les catégories",
+    "Modifiez une catégorie ou supprimez celles qui ne contiennent aucun produit."
+  ));
+  const list = document.createElement("div");
+  list.className = "catalog-manager-list";
+  sortedCategories().forEach(category => {
+    const productCount = products.filter(product => product.category === category).length;
+    const item = document.createElement("div");
+    item.className = "catalog-manager-item";
+    const details = document.createElement("div");
+    details.className = "catalog-manager-details";
+    const name = document.createElement("strong");
+    name.textContent = category;
+    const count = document.createElement("span");
+    count.textContent = `${productCount} ${productCount === 1 ? "produit" : "produits"}`;
+    details.append(name, count);
+    const actions = document.createElement("div");
+    actions.className = "catalog-manager-row-actions";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "secondary-button";
+    edit.textContent = "Modifier";
+    edit.addEventListener("click", () => showEditCategoryForm(category));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "secondary-button catalog-danger-button";
+    remove.textContent = "Supprimer";
+    remove.disabled = productCount > 0;
+    remove.title = productCount ? "Supprimez ou déplacez d’abord les produits de cette catégorie." : "";
+    remove.addEventListener("click", () => deleteCategory(category));
+    actions.append(edit, remove);
+    item.append(details, actions);
+    list.append(item);
+  });
+  elements.modalContent.append(list);
+  openModal();
+}
+
+function showEditCategoryForm(category) {
+  elements.modalContent.replaceChildren(catalogFormHeading(
+    "Modifier la catégorie",
+    "Les produits seront déplacés dans la nouvelle catégorie; les anciennes traçabilités resteront inchangées."
+  ));
+  const form = document.createElement("form");
+  form.className = "trace-form";
+  form.noValidate = true;
+  const nameField = makeCatalogTextField("Nom de la catégorie *", "name", "Ex. Épices", 80);
+  nameField.querySelector("input").value = category;
+  const error = document.createElement("p");
+  error.className = "form-error";
+  error.hidden = true;
+  error.setAttribute("role", "alert");
+  const footer = document.createElement("div");
+  footer.className = "form-footer";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary-button";
+  cancel.textContent = "Annuler";
+  cancel.addEventListener("click", showManageCategories);
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "primary-button";
+  submit.textContent = "Enregistrer";
+  footer.append(cancel, submit);
+  form.append(nameField, error, footer);
+  elements.modalContent.append(form);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    error.hidden = true;
+    const name = normalizeCatalogName(form.elements.name.value);
+    if (!name) {
+      showFormError(error, "Indiquez le nom de la catégorie.");
+      return;
+    }
+    if (categories.some(existing => existing !== category
+      && existing.toLocaleLowerCase("fr") === name.toLocaleLowerCase("fr"))) {
+      showFormError(error, "Cette catégorie existe déjà.");
+      return;
+    }
+    submit.disabled = true;
+    submit.textContent = "Enregistrement…";
+    try {
+      const savedName = isAppsScript()
+        ? await callAppsScript("updateCategory", category, name, adminPassword)
+        : name;
+      const updatedCategories = categories.map(existing => existing === category ? savedName : existing);
+      const updatedProducts = products.map(product => product.category === category
+        ? { ...product, category: savedName }
+        : product);
+      if (!isAppsScript()) await saveCatalog(updatedProducts, updatedCategories);
+      categories = updatedCategories;
+      products = updatedProducts;
+      if (selectedCategory === category) selectedCategory = savedName;
+      renderFilters();
+      renderProducts();
+      showManageCategories();
+      showToast("Catégorie modifiée.");
+    } catch (saveError) {
+      showFormError(error, `Impossible de modifier la catégorie. ${saveError.message}`);
+      submit.disabled = false;
+      submit.textContent = "Enregistrer";
+    }
+  });
+  openModal();
+}
+
+async function deleteProduct(productId) {
+  const product = products.find(item => item.id === productId);
+  if (!product) return;
+  if (product.traces.length) {
+    showToast("La suppression est bloquée car ce produit possède un historique.");
+    return;
+  }
+  if (!window.confirm(`Supprimer le produit « ${product.name} » ?`)) return;
+  const updatedProducts = products.filter(item => item.id !== productId);
+  try {
+    if (isAppsScript()) {
+      await callAppsScript("deleteProduct", productId, adminPassword);
+    } else {
+      await saveProducts(updatedProducts);
+    }
+    products = updatedProducts;
+    renderProducts();
+    closeModal();
+    showToast("Produit supprimé.");
+  } catch (error) {
+    showToast(`Impossible de supprimer le produit. ${error.message}`);
+  }
+}
+
+async function deleteCategory(category) {
+  if (products.some(product => product.category === category)) {
+    showToast("Supprimez ou déplacez d’abord les produits de cette catégorie.");
+    return;
+  }
+  if (!window.confirm(`Supprimer la catégorie « ${category} » ?`)) return;
+  const updatedCategories = categories.filter(item => item !== category);
+  try {
+    if (isAppsScript()) {
+      await callAppsScript("deleteCategory", category, adminPassword);
+    } else {
+      await saveCategories(updatedCategories);
+    }
+    categories = updatedCategories;
+    if (selectedCategory === category) selectedCategory = "all";
+    renderFilters();
+    renderProducts();
+    showManageCategories();
+    showToast("Catégorie supprimée.");
+  } catch (error) {
+    showToast(`Impossible de supprimer la catégorie. ${error.message}`);
+  }
 }
 
 function heading(product, subtitle) {
@@ -369,18 +1181,43 @@ function heading(product, subtitle) {
 
 function showHistory(productId) {
   const product = products.find(item => item.id === productId);
+  clearPhotoPreview();
   elements.modalContent.replaceChildren();
   elements.modalContent.append(heading(product, `${product.traces.length} ${product.traces.length === 1 ? "entrée" : "entrées"} de traçabilité`));
 
   const actions = document.createElement("div");
-  actions.className = "modal-actions";
+  actions.className = "catalog-manager-actions";
   const addButton = document.createElement("button");
   addButton.type = "button";
   addButton.className = "primary-button";
   addButton.textContent = "+  Ajouter une traçabilité";
   addButton.addEventListener("click", () => showTraceForm(productId));
-  actions.append(addButton);
+  const editButton = document.createElement("button");
+  editButton.type = "button";
+  editButton.className = "secondary-button";
+  editButton.textContent = "Modifier le produit";
+  editButton.addEventListener("click", () => withAdminAccess(
+    () => showEditProductForm(productId),
+    () => showHistory(productId)
+  ));
+  const deleteButton = document.createElement("button");
+  deleteButton.type = "button";
+  deleteButton.className = "secondary-button catalog-danger-button";
+  deleteButton.textContent = "Supprimer le produit";
+  deleteButton.disabled = product.traces.length > 0;
+  deleteButton.title = product.traces.length ? "Suppression impossible tant que l’historique existe." : "";
+  deleteButton.addEventListener("click", () => withAdminAccess(() => {
+    showHistory(productId);
+    deleteProduct(productId);
+  }, () => showHistory(productId)));
+  actions.append(addButton, editButton, deleteButton);
   elements.modalContent.append(actions);
+  if (product.traces.length) {
+    const deleteNote = document.createElement("p");
+    deleteNote.className = "catalog-manager-note";
+    deleteNote.textContent = "La suppression est bloquée car ce produit possède un historique.";
+    elements.modalContent.append(deleteNote);
+  }
 
   const historyTitle = document.createElement("h3");
   historyTitle.className = "history-title";
@@ -484,10 +1321,43 @@ function showHistory(productId) {
         item.append(deleteButton);
       }
     }
+    const deleteTraceButton = document.createElement("button");
+    deleteTraceButton.type = "button";
+    deleteTraceButton.className = "secondary-button catalog-danger-button delete-trace-button";
+    deleteTraceButton.textContent = "Supprimer ce suivi et sa photo";
+    deleteTraceButton.addEventListener("click", () => deleteTrace(product.id, trace.id));
+    item.append(deleteTraceButton);
     history.append(item);
   });
   elements.modalContent.append(history);
   openModal();
+}
+
+async function deleteTrace(productId, traceId) {
+  const product = products.find(item => item.id === productId);
+  const trace = product?.traces.find(item => item.id === traceId);
+  if (!trace) {
+    showToast("Cette fiche de traçabilité est introuvable.");
+    return;
+  }
+  if (!window.confirm(`Supprimer le suivi du ${formatDate(trace.recordedOn)} et sa photo ? Cette action est définitive.`)) return;
+
+  const updatedProducts = products.map(item => item.id === productId
+    ? { ...item, traces: item.traces.filter(entry => entry.id !== traceId) }
+    : item);
+  try {
+    if (isAppsScript()) {
+      await callAppsScript("deleteTrace", productId, traceId);
+    } else {
+      await saveProducts(updatedProducts);
+    }
+    products = updatedProducts;
+    renderProducts();
+    showHistory(productId);
+    showToast("Suivi supprimé.");
+  } catch (error) {
+    showToast(`Impossible de supprimer le suivi. ${error.message}`);
+  }
 }
 
 async function deleteTracePhoto(productId, traceId) {
@@ -526,6 +1396,7 @@ async function deleteTracePhoto(productId, traceId) {
 function showFinishForm(productId, traceId) {
   const product = products.find(item => item.id === productId);
   const trace = product.traces.find(item => item.id === traceId);
+  clearPhotoPreview();
   elements.modalContent.replaceChildren();
   elements.modalContent.append(heading(product, `Terminez la boîte suivie depuis le ${formatDate(trace.recordedOn)}.`));
 
@@ -569,6 +1440,10 @@ function showFinishForm(productId, traceId) {
     error.hidden = true;
     const finished = parseFrenchDate(form.elements.finished.value);
     const file = await getSelectedPhoto();
+    if (!photoUpload.manualCrop.hidden) {
+      showFormError(error, "Appliquez ou annulez le recadrage manuel avant d’enregistrer.");
+      return;
+    }
     if (!finished) {
       showFormError(error, "Indiquez une date valide au format JJ/MM/AAAA.");
       return;
@@ -634,6 +1509,7 @@ function showFinishForm(productId, traceId) {
 
 function showTraceForm(productId) {
   const product = products.find(item => item.id === productId);
+  clearPhotoPreview();
   elements.modalContent.replaceChildren();
   elements.modalContent.append(heading(product, "Enregistrez une boîte terminée et indiquez s’il reste d’autres boîtes en stock."));
 
@@ -684,6 +1560,10 @@ function showTraceForm(productId) {
     const status = "finished";
     const finished = parseFrenchDate(form.elements.finished.value);
     const file = await getSelectedPhoto();
+    if (!photoUpload.manualCrop.hidden) {
+      showFormError(error, "Appliquez ou annulez le recadrage manuel avant d’enregistrer.");
+      return;
+    }
     if (!finished) {
       showFormError(error, "Indiquez une date valide au format JJ/MM/AAAA.");
       return;
@@ -776,12 +1656,78 @@ function makePhotoUpload(required = false) {
   uploadButton.className = "upload-button";
   uploadButton.htmlFor = uploadInput.id;
   uploadButton.textContent = "Importer une photo";
+  const preview = document.createElement("figure");
+  preview.className = "photo-preview";
+  preview.hidden = true;
+  const previewImage = document.createElement("img");
+  const previewCaption = document.createElement("figcaption");
+  previewCaption.textContent = "Aperçu avant enregistrement";
+  preview.append(previewImage, previewCaption);
+  const manualCropButton = document.createElement("button");
+  manualCropButton.type = "button";
+  manualCropButton.className = "secondary-button crop-manual-button";
+  manualCropButton.textContent = "Recadrer manuellement";
+  manualCropButton.hidden = true;
+  const manualCrop = document.createElement("div");
+  manualCrop.className = "manual-crop";
+  manualCrop.hidden = true;
+  const cropHint = document.createElement("p");
+  cropHint.className = "manual-crop-hint";
+  cropHint.textContent = "Faites glisser un côté pour ajuster un bord, ou une poignée d’angle pour ajuster deux côtés. Déplacez l’intérieur pour repositionner le cadre.";
+  const cropCanvas = document.createElement("canvas");
+  cropCanvas.className = "manual-crop-canvas";
+  cropCanvas.setAttribute("aria-label", "Zone de recadrage avec côtés et coins déplaçables");
+  const cropError = document.createElement("p");
+  cropError.className = "form-error";
+  cropError.hidden = true;
+  cropError.setAttribute("role", "alert");
+  const cropActions = document.createElement("div");
+  cropActions.className = "manual-crop-actions";
+  const cancelCropButton = document.createElement("button");
+  cancelCropButton.type = "button";
+  cancelCropButton.className = "secondary-button";
+  cancelCropButton.textContent = "Annuler";
+  const applyCropButton = document.createElement("button");
+  applyCropButton.type = "button";
+  applyCropButton.className = "primary-button";
+  applyCropButton.textContent = "Appliquer le recadrage";
+  applyCropButton.disabled = true;
+  cropActions.append(cancelCropButton, applyCropButton);
+  manualCrop.append(cropHint, cropCanvas, cropError, cropActions);
   actions.append(cameraButton, uploadButton, cameraInput, uploadInput);
   upload.append(icon, copy, actions);
-  field.append(label, upload);
+  field.append(label, upload, preview, manualCropButton, manualCrop);
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
-  return { field, inputs: [cameraInput, uploadInput], cameraInput, status };
+  let previewUrl = "";
+  const clearPreview = () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = "";
+    previewImage.removeAttribute("src");
+    preview.hidden = true;
+  };
+  const showPreview = file => {
+    clearPreview();
+    if (!file || !file.type.startsWith("image/")) return;
+    previewUrl = URL.createObjectURL(file);
+    previewImage.src = previewUrl;
+    preview.hidden = false;
+  };
+  return {
+    field,
+    inputs: [cameraInput, uploadInput],
+    cameraInput,
+    status,
+    showPreview,
+    clearPreview,
+    previewImage,
+    manualCropButton,
+    manualCrop,
+    cropCanvas,
+    cropError,
+    cancelCropButton,
+    applyCropButton
+  };
 }
 
 function makePhotoInput(source) {
@@ -798,32 +1744,318 @@ function bindPhotoSelection(photoUpload, productName, onChange) {
   let selectedFile = null;
   let photoProcessing = Promise.resolve();
   let selectionVersion = 0;
+  let cropImage = null;
+  let cropSelection = null;
+  let cropDrag = null;
+  const cropContext = photoUpload.cropCanvas.getContext("2d");
+  const closeManualCrop = () => {
+    if (cropImage) cropImage.close();
+    cropImage = null;
+    cropSelection = null;
+    cropDrag = null;
+    photoUpload.cropCanvas.style.pointerEvents = "";
+    photoUpload.manualCrop.hidden = true;
+    photoUpload.applyCropButton.disabled = true;
+    photoUpload.cropCanvas.width = 0;
+    photoUpload.cropCanvas.height = 0;
+  };
+  const drawCropSelection = () => {
+    if (!cropImage || !cropContext) return;
+    const { width, height } = photoUpload.cropCanvas;
+    cropContext.drawImage(cropImage, 0, 0, width, height);
+    if (!cropSelection) return;
+    const { left, top, right, bottom } = cropSelection;
+    const selectionWidth = right - left;
+    const selectionHeight = bottom - top;
+    cropContext.fillStyle = "rgba(0, 0, 0, 0.42)";
+    cropContext.fillRect(0, 0, width, top);
+    cropContext.fillRect(0, bottom, width, height - bottom);
+    cropContext.fillRect(0, top, left, selectionHeight);
+    cropContext.fillRect(right, top, width - right, selectionHeight);
+    cropContext.strokeStyle = "#fff";
+    cropContext.lineWidth = Math.max(2, width / 500);
+    cropContext.strokeRect(left, top, selectionWidth, selectionHeight);
+    cropContext.beginPath();
+    cropContext.lineWidth = Math.max(1, width / 800);
+    for (let division = 1; division < 3; division += 1) {
+      const x = left + selectionWidth * division / 3;
+      const y = top + selectionHeight * division / 3;
+      cropContext.moveTo(x, top);
+      cropContext.lineTo(x, bottom);
+      cropContext.moveTo(left, y);
+      cropContext.lineTo(right, y);
+    }
+    cropContext.stroke();
+    const bounds = photoUpload.cropCanvas.getBoundingClientRect();
+    const handleLengthX = Math.max(24, width * 24 / bounds.width);
+    const handleLengthY = Math.max(24, height * 24 / bounds.height);
+    const handleThicknessX = Math.max(8, width * 8 / bounds.width);
+    const handleThicknessY = Math.max(8, height * 8 / bounds.height);
+    cropContext.fillStyle = "#fff";
+    cropContext.strokeStyle = "#2f6048";
+    cropContext.lineWidth = Math.max(2, width / 500);
+    [
+      [Math.min(right, left + handleThicknessX / 2), top + selectionHeight / 2, handleThicknessX, handleLengthY],
+      [Math.max(left, right - handleThicknessX / 2), top + selectionHeight / 2, handleThicknessX, handleLengthY],
+      [left + selectionWidth / 2, Math.min(bottom, top + handleThicknessY / 2), handleLengthX, handleThicknessY],
+      [left + selectionWidth / 2, Math.max(top, bottom - handleThicknessY / 2), handleLengthX, handleThicknessY]
+    ].forEach(([x, y, handleWidth, handleHeight]) => {
+      cropContext.fillRect(x - handleWidth / 2, y - handleHeight / 2, handleWidth, handleHeight);
+      cropContext.strokeRect(x - handleWidth / 2, y - handleHeight / 2, handleWidth, handleHeight);
+    });
+    const cornerRadiusX = Math.max(6, width * 6 / bounds.width);
+    const cornerRadiusY = Math.max(6, height * 6 / bounds.height);
+    cropContext.fillStyle = "#2f6048";
+    cropContext.strokeStyle = "#fff";
+    [
+      [Math.min(right - cornerRadiusX, left + cornerRadiusX), Math.min(bottom - cornerRadiusY, top + cornerRadiusY)],
+      [Math.max(left + cornerRadiusX, right - cornerRadiusX), Math.min(bottom - cornerRadiusY, top + cornerRadiusY)],
+      [Math.min(right - cornerRadiusX, left + cornerRadiusX), Math.max(top + cornerRadiusY, bottom - cornerRadiusY)],
+      [Math.max(left + cornerRadiusX, right - cornerRadiusX), Math.max(top + cornerRadiusY, bottom - cornerRadiusY)]
+    ].forEach(([x, y]) => {
+      cropContext.beginPath();
+      cropContext.arc(x, y, cornerRadiusX, 0, Math.PI * 2);
+      cropContext.fill();
+      cropContext.stroke();
+    });
+  };
+  const cropPoint = event => {
+    const bounds = photoUpload.cropCanvas.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(photoUpload.cropCanvas.width, (event.clientX - bounds.left) * photoUpload.cropCanvas.width / bounds.width)),
+      y: Math.max(0, Math.min(photoUpload.cropCanvas.height, (event.clientY - bounds.top) * photoUpload.cropCanvas.height / bounds.height))
+    };
+  };
+  const selectionIsLargeEnough = selection => {
+    if (!selection) return false;
+    const minimumWidth = Math.max(20, photoUpload.cropCanvas.width * 0.04);
+    const minimumHeight = Math.max(20, photoUpload.cropCanvas.height * 0.04);
+    return selection.right - selection.left >= minimumWidth
+      && selection.bottom - selection.top >= minimumHeight;
+  };
+  const cropDragTarget = point => {
+    if (!cropSelection) return null;
+    const canvas = photoUpload.cropCanvas;
+    const bounds = canvas.getBoundingClientRect();
+    const hitX = Math.max(18, canvas.width * 18 / bounds.width);
+    const hitY = Math.max(18, canvas.height * 18 / bounds.height);
+    const { left, top, right, bottom } = cropSelection;
+    const cornerHitRadius = 24;
+    const corners = [
+      { edgeX: "left", edgeY: "top", x: left, y: top },
+      { edgeX: "right", edgeY: "top", x: right, y: top },
+      { edgeX: "left", edgeY: "bottom", x: left, y: bottom },
+      { edgeX: "right", edgeY: "bottom", x: right, y: bottom }
+    ];
+    const corner = corners
+      .map(item => ({
+        ...item,
+        distance: Math.hypot((point.x - item.x) * bounds.width / canvas.width, (point.y - item.y) * bounds.height / canvas.height)
+      }))
+      .sort((a, b) => a.distance - b.distance)[0];
+    if (corner && corner.distance <= cornerHitRadius) {
+      return { mode: "corner", edgeX: corner.edgeX, edgeY: corner.edgeY };
+    }
+    const edges = [];
+    if (point.y >= top - hitY && point.y <= bottom + hitY) {
+      edges.push({ mode: "edge", edge: "left", distance: Math.abs(point.x - left), limit: hitX });
+      edges.push({ mode: "edge", edge: "right", distance: Math.abs(point.x - right), limit: hitX });
+    }
+    if (point.x >= left - hitX && point.x <= right + hitX) {
+      edges.push({ mode: "edge", edge: "top", distance: Math.abs(point.y - top), limit: hitY });
+      edges.push({ mode: "edge", edge: "bottom", distance: Math.abs(point.y - bottom), limit: hitY });
+    }
+    const closestEdge = edges.sort((a, b) => a.distance - b.distance)[0];
+    if (closestEdge && closestEdge.distance <= closestEdge.limit) return closestEdge;
+    if (point.x >= left && point.x <= right && point.y >= top && point.y <= bottom) {
+      return { mode: "move" };
+    }
+    return null;
+  };
+  const updateCropSelection = event => {
+    if (!cropDrag) return;
+    const point = cropPoint(event);
+    const initial = cropDrag.initial;
+    const width = photoUpload.cropCanvas.width;
+    const height = photoUpload.cropCanvas.height;
+    const minimumWidth = Math.max(20, width * 0.04);
+    const minimumHeight = Math.max(20, height * 0.04);
+    const deltaX = point.x - cropDrag.start.x;
+    const deltaY = point.y - cropDrag.start.y;
+    const updated = { ...initial };
+    if (cropDrag.mode === "move") {
+      const cropWidth = initial.right - initial.left;
+      const cropHeight = initial.bottom - initial.top;
+      updated.left = Math.max(0, Math.min(width - cropWidth, initial.left + deltaX));
+      updated.right = updated.left + cropWidth;
+      updated.top = Math.max(0, Math.min(height - cropHeight, initial.top + deltaY));
+      updated.bottom = updated.top + cropHeight;
+    } else {
+      const horizontalEdge = cropDrag.mode === "corner" ? cropDrag.edgeX : cropDrag.edge;
+      const verticalEdge = cropDrag.mode === "corner" ? cropDrag.edgeY : cropDrag.edge;
+      if (horizontalEdge === "left") {
+        updated.left = Math.max(0, Math.min(initial.right - minimumWidth, initial.left + deltaX));
+      } else if (horizontalEdge === "right") {
+        updated.right = Math.min(width, Math.max(initial.left + minimumWidth, initial.right + deltaX));
+      }
+      if (verticalEdge === "top") {
+        updated.top = Math.max(0, Math.min(initial.bottom - minimumHeight, initial.top + deltaY));
+      } else if (verticalEdge === "bottom") {
+        updated.bottom = Math.min(height, Math.max(initial.top + minimumHeight, initial.bottom + deltaY));
+      }
+    }
+    cropSelection = updated;
+    photoUpload.applyCropButton.disabled = !selectionIsLargeEnough(cropSelection);
+    drawCropSelection();
+  };
+  photoPreviewCleanup = () => {
+    selectionVersion += 1;
+    closeManualCrop();
+    photoUpload.clearPreview();
+    photoUpload.manualCropButton.hidden = true;
+  };
+  photoUpload.previewImage.alt = `Aperçu de l’étiquette de traçabilité pour ${productName}`;
+  photoUpload.cropCanvas.addEventListener("pointerdown", event => {
+    if (!cropImage || !cropSelection) return;
+    event.preventDefault();
+    const point = cropPoint(event);
+    const target = cropDragTarget(point);
+    if (!target) return;
+    cropDrag = {
+      ...target,
+      start: point,
+      initial: { ...cropSelection }
+    };
+    photoUpload.cropCanvas.setPointerCapture(event.pointerId);
+    photoUpload.cropError.hidden = true;
+    updateCropSelection(event);
+  });
+  photoUpload.cropCanvas.addEventListener("pointermove", event => {
+    if (cropDrag) {
+      updateCropSelection(event);
+      return;
+    }
+    const target = cropDragTarget(cropPoint(event));
+    photoUpload.cropCanvas.style.cursor = target?.mode === "corner"
+      ? (target.edgeX === "left" && target.edgeY === "top")
+        || (target.edgeX === "right" && target.edgeY === "bottom")
+        ? "nwse-resize" : "nesw-resize"
+      : target?.mode === "edge"
+        ? target.edge === "left" || target.edge === "right" ? "ew-resize" : "ns-resize"
+      : target?.mode === "move" ? "move" : "default";
+  });
+  photoUpload.cropCanvas.addEventListener("pointerup", event => {
+    if (!cropDrag) return;
+    updateCropSelection(event);
+    cropDrag = null;
+  });
+  photoUpload.cropCanvas.addEventListener("pointercancel", () => {
+    cropDrag = null;
+  });
+  photoUpload.cancelCropButton.addEventListener("click", () => {
+    closeManualCrop();
+    photoUpload.manualCropButton.hidden = false;
+  });
+  photoUpload.manualCropButton.addEventListener("click", async () => {
+    const version = selectionVersion;
+    try {
+      await photoProcessing;
+      if (version !== selectionVersion || !selectedFile) return;
+      closeManualCrop();
+      photoUpload.cropError.hidden = true;
+      photoUpload.manualCrop.hidden = false;
+      photoUpload.manualCropButton.hidden = true;
+      cropImage = await createImageBitmap(selectedFile);
+      if (version !== selectionVersion) {
+        closeManualCrop();
+        return;
+      }
+      const scale = Math.min(1, 1000 / Math.max(cropImage.width, cropImage.height));
+      photoUpload.cropCanvas.width = Math.max(1, Math.round(cropImage.width * scale));
+      photoUpload.cropCanvas.height = Math.max(1, Math.round(cropImage.height * scale));
+      cropSelection = {
+        left: 0,
+        top: 0,
+        right: photoUpload.cropCanvas.width,
+        bottom: photoUpload.cropCanvas.height
+      };
+      photoUpload.applyCropButton.disabled = false;
+      drawCropSelection();
+      photoUpload.cropCanvas.scrollIntoView({ block: "center" });
+    } catch (error) {
+      closeManualCrop();
+      if (version !== selectionVersion) return;
+      photoUpload.manualCropButton.hidden = false;
+      photoUpload.cropError.textContent = `Impossible d’ouvrir l’outil de recadrage. ${error.message}`;
+      photoUpload.cropError.hidden = false;
+      photoUpload.manualCrop.hidden = false;
+    }
+  });
+  photoUpload.applyCropButton.addEventListener("click", async () => {
+    if (!selectionIsLargeEnough(cropSelection) || !selectedFile) return;
+    const version = selectionVersion;
+    photoUpload.applyCropButton.disabled = true;
+    photoUpload.cropCanvas.style.pointerEvents = "none";
+    photoUpload.cropError.hidden = true;
+    try {
+      const croppedFile = await cropPhotoToRectangle(
+        selectedFile,
+        cropImage,
+        cropSelection,
+        photoUpload.cropCanvas.width,
+        photoUpload.cropCanvas.height
+      );
+      if (version !== selectionVersion) return;
+      selectedFile = croppedFile;
+      photoUpload.showPreview(selectedFile);
+      photoUpload.status.textContent = "Recadrage manuel appliqué.";
+      photoUpload.manualCropButton.textContent = "Modifier le recadrage";
+      closeManualCrop();
+      photoUpload.manualCropButton.hidden = false;
+      onChange();
+    } catch (error) {
+      if (version !== selectionVersion) return;
+      photoUpload.cropError.textContent = `Impossible de recadrer la photo. ${error.message}`;
+      photoUpload.cropError.hidden = false;
+      photoUpload.applyCropButton.disabled = false;
+      photoUpload.cropCanvas.style.pointerEvents = "";
+    }
+  });
   photoUpload.inputs.forEach(input => input.addEventListener("change", () => {
     const version = ++selectionVersion;
+    closeManualCrop();
+    photoUpload.manualCropButton.hidden = true;
+    photoUpload.manualCropButton.textContent = "Recadrer manuellement";
     selectedFile = input.files[0] || null;
     if (selectedFile) {
       const otherInput = photoUpload.inputs.find(other => other !== input);
       otherInput.value = "";
+      photoUpload.showPreview(selectedFile);
       if (input === photoUpload.cameraInput) {
         const originalFile = selectedFile;
         photoUpload.status.textContent = "Détection de l’étiquette…";
         photoProcessing = cropLabelFromPhoto(originalFile).then(result => {
           if (version !== selectionVersion) return;
           selectedFile = result.file;
+          photoUpload.showPreview(selectedFile);
           photoUpload.status.textContent = result.cropped
             ? "Étiquette recadrée automatiquement."
             : "Étiquette non détectée · photo complète conservée.";
+          photoUpload.manualCropButton.hidden = result.cropped;
         }).catch(() => {
           if (version !== selectionVersion) return;
           selectedFile = originalFile;
           photoUpload.status.textContent = "Recadrage impossible · photo complète conservée.";
+          photoUpload.manualCropButton.hidden = false;
         });
       } else {
         photoProcessing = Promise.resolve();
         photoUpload.status.textContent = makePhotoFileName(productName, selectedFile.type);
+        photoUpload.manualCropButton.hidden = false;
       }
     } else {
       photoProcessing = Promise.resolve();
+      photoUpload.clearPreview();
       photoUpload.status.textContent = "Prenez une photo ou choisissez une image · 8 Mo max.";
     }
     onChange();
@@ -832,6 +2064,28 @@ function bindPhotoSelection(photoUpload, productName, onChange) {
     await photoProcessing;
     return selectedFile;
   };
+}
+
+async function cropPhotoToRectangle(file, image, selection, canvasWidth, canvasHeight) {
+  const left = Math.max(0, Math.floor(selection.left * image.width / canvasWidth));
+  const top = Math.max(0, Math.floor(selection.top * image.height / canvasHeight));
+  const right = Math.min(image.width, Math.ceil(selection.right * image.width / canvasWidth));
+  const bottom = Math.min(image.height, Math.ceil(selection.bottom * image.height / canvasHeight));
+  const width = right - left;
+  const height = bottom - top;
+  if (width <= 0 || height <= 0) throw new Error("La zone sélectionnée n’est pas valide.");
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Impossible de créer l’image recadrée.");
+  context.drawImage(image, left, top, width, height, 0, 0, width, height);
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
+  if (!blob) throw new Error("Impossible de créer l’image recadrée.");
+  return new File([blob], file.name.replace(/\.[^.]+$/, ".jpg"), {
+    type: "image/jpeg",
+    lastModified: file.lastModified
+  });
 }
 
 function makeDateField(labelText, name, required) {
@@ -1068,8 +2322,15 @@ function openModal() {
 }
 
 function closeModal() {
+  clearPhotoPreview();
   elements.backdrop.hidden = true;
   document.body.style.overflow = "";
+}
+
+function clearPhotoPreview() {
+  if (!photoPreviewCleanup) return;
+  photoPreviewCleanup();
+  photoPreviewCleanup = null;
 }
 
 function showToast(message) {
@@ -1080,6 +2341,17 @@ function showToast(message) {
 }
 
 elements.search.addEventListener("input", renderProducts);
+elements.addProduct.addEventListener("click", () => withAdminAccess(showAddProductForm));
+elements.addCategory.addEventListener("click", () => {
+  closeMenus();
+  withAdminAccess(showAddCategoryForm);
+});
+elements.manageCategories.addEventListener("click", () => {
+  closeMenus();
+  withAdminAccess(showManageCategories);
+});
+elements.filtersButton.addEventListener("click", () => setFilterPanelOpen(elements.filterPanel.hidden));
+elements.resetFilters.addEventListener("click", resetFilters);
 elements.dateFilter.addEventListener("change", () => {
   selectedDateFilter = elements.dateFilter.value;
   const isCustomDate = selectedDateFilter === "custom";
@@ -1103,7 +2375,22 @@ elements.close.addEventListener("click", closeModal);
 elements.backdrop.addEventListener("click", event => {
   if (event.target === elements.backdrop) closeModal();
 });
+dropdownMenus().forEach(menu => menu.button.addEventListener("click", event => {
+  event.stopPropagation();
+  setMenuOpen(menu, menu.list.hidden);
+}));
+document.addEventListener("click", event => {
+  dropdownMenus().forEach(menu => {
+    if (!menu.list.hidden && !menu.list.contains(event.target)) setMenuOpen(menu, false);
+  });
+});
 document.addEventListener("keydown", event => {
+  const openMenu = dropdownMenus().find(menu => !menu.list.hidden);
+  if (event.key === "Escape" && openMenu) {
+    setMenuOpen(openMenu, false);
+    openMenu.button.focus();
+    return;
+  }
   if (event.key === "Escape" && !elements.backdrop.hidden) closeModal();
   if (event.key === "/" && elements.backdrop.hidden && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) {
     event.preventDefault();
@@ -1123,6 +2410,7 @@ async function initialize() {
       elements.spreadsheetLink.hidden = true;
     }
     renderFilters();
+    renderCategorySort();
     renderStatusFilters();
     renderProducts();
   } catch (error) {

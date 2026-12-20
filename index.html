@@ -43,7 +43,29 @@
               <p class="eyebrow">VOTRE ÉPICERIE</p>
               <h2 id="catalog-title">Produits</h2>
             </div>
-            <span class="results-count" id="results-count"></span>
+            <div class="catalog-heading-actions">
+              <div class="results-tools">
+                <span class="results-count" id="results-count"></span>
+                <div class="sort-menu">
+                  <button class="sort-menu-button" id="category-sort-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="category-sort" aria-label="Ordre des catégories" title="Ordre des catégories">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M13 6h8M13 12h6M13 18h3.5"></path></svg>
+                  </button>
+                  <div class="sort-menu-list" id="category-sort" role="menu" aria-label="Ordre des catégories" hidden></div>
+                </div>
+              </div>
+              <div class="catalog-actions">
+                <div class="sort-menu">
+                  <button class="secondary-button menu-toggle" id="category-actions-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="category-actions-menu">
+                    Catégories <span class="menu-caret" aria-hidden="true">▾</span>
+                  </button>
+                  <div class="sort-menu-list" id="category-actions-menu" role="menu" aria-label="Gestion des catégories" hidden>
+                    <button class="sort-menu-item" id="add-category-button" type="button" role="menuitem"><span class="sort-menu-check" aria-hidden="true">+</span>Ajouter une catégorie</button>
+                    <button class="sort-menu-item" id="manage-categories-button" type="button" role="menuitem"><span class="sort-menu-check" aria-hidden="true">✎</span>Gérer les catégories</button>
+                  </div>
+                </div>
+                <button class="primary-button" id="add-product-button" type="button">+ Ajouter un produit</button>
+              </div>
+            </div>
           </div>
 
           <div class="toolbar">
@@ -53,7 +75,13 @@
               <input id="search-input" type="search" placeholder="Rechercher un produit…" autocomplete="off">
               <kbd>/</kbd>
             </label>
-            <div class="filter-stack">
+            <button class="secondary-button menu-toggle filters-toggle" id="filters-button" type="button" aria-expanded="false" aria-controls="filter-panel">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"></path></svg>
+              Filtres
+              <span class="filters-count" id="filters-count" hidden></span>
+              <span class="menu-caret" aria-hidden="true">▾</span>
+            </button>
+            <div class="filter-stack filter-panel" id="filter-panel" hidden>
               <div class="filter-group">
                 <span class="filter-caption">Catégories</span>
                 <div class="category-filters" id="category-filters" aria-label="Filtrer par catégorie"></div>
@@ -81,10 +109,13 @@
                   <p class="date-range-error" id="date-range-error" role="alert" hidden>La date de début doit être antérieure ou égale à la date de fin.</p>
                 </div>
               </div>
+              <div class="filter-panel-footer">
+                <button class="link-button" id="reset-filters-button" type="button">Réinitialiser les filtres</button>
+              </div>
             </div>
           </div>
 
-          <div class="product-grid" id="product-grid" aria-live="polite"></div>
+          <div class="product-groups" id="product-grid" aria-live="polite"></div>
           <div class="empty-state" id="empty-state" hidden>
             <span class="empty-icon" aria-hidden="true">⌕</span>
             <h3>Aucun produit trouvé</h3>
