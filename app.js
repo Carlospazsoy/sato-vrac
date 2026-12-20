@@ -568,7 +568,7 @@ function showFinishForm(productId, traceId) {
     event.preventDefault();
     error.hidden = true;
     const finished = parseFrenchDate(form.elements.finished.value);
-    const file = getSelectedPhoto();
+    const file = await getSelectedPhoto();
     if (!finished) {
       showFormError(error, "Indiquez une date valide au format JJ/MM/AAAA.");
       return;
@@ -683,7 +683,7 @@ function showTraceForm(productId) {
     error.hidden = true;
     const status = "finished";
     const finished = parseFrenchDate(form.elements.finished.value);
-    const file = getSelectedPhoto();
+    const file = await getSelectedPhoto();
     if (!finished) {
       showFormError(error, "Indiquez une date valide au format JJ/MM/AAAA.");
       return;
@@ -779,7 +779,9 @@ function makePhotoUpload(required = false) {
   actions.append(cameraButton, uploadButton, cameraInput, uploadInput);
   upload.append(icon, copy, actions);
   field.append(label, upload);
-  return { field, inputs: [cameraInput, uploadInput], status };
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
+  return { field, inputs: [cameraInput, uploadInput], cameraInput, status };
 }
 
 function makePhotoInput(source) {
@@ -794,18 +796,42 @@ function makePhotoInput(source) {
 
 function bindPhotoSelection(photoUpload, productName, onChange) {
   let selectedFile = null;
+  let photoProcessing = Promise.resolve();
+  let selectionVersion = 0;
   photoUpload.inputs.forEach(input => input.addEventListener("change", () => {
+    const version = ++selectionVersion;
     selectedFile = input.files[0] || null;
     if (selectedFile) {
       const otherInput = photoUpload.inputs.find(other => other !== input);
       otherInput.value = "";
-      photoUpload.status.textContent = makePhotoFileName(productName, selectedFile.type);
+      if (input === photoUpload.cameraInput) {
+        const originalFile = selectedFile;
+        photoUpload.status.textContent = "Détection de l’étiquette…";
+        photoProcessing = cropLabelFromPhoto(originalFile).then(result => {
+          if (version !== selectionVersion) return;
+          selectedFile = result.file;
+          photoUpload.status.textContent = result.cropped
+            ? "Étiquette recadrée automatiquement."
+            : "Étiquette non détectée · photo complète conservée.";
+        }).catch(() => {
+          if (version !== selectionVersion) return;
+          selectedFile = originalFile;
+          photoUpload.status.textContent = "Recadrage impossible · photo complète conservée.";
+        });
+      } else {
+        photoProcessing = Promise.resolve();
+        photoUpload.status.textContent = makePhotoFileName(productName, selectedFile.type);
+      }
     } else {
+      photoProcessing = Promise.resolve();
       photoUpload.status.textContent = "Prenez une photo ou choisissez une image · 8 Mo max.";
     }
     onChange();
   }));
-  return () => selectedFile;
+  return async () => {
+    await photoProcessing;
+    return selectedFile;
+  };
 }
 
 function makeDateField(labelText, name, required) {
@@ -850,10 +876,16 @@ function makeDateField(labelText, name, required) {
   calendarIcon.append(iconPath);
   calendarButton.append(calendarIcon);
   calendarButton.addEventListener("click", () => {
-    if (typeof datePicker.showPicker === "function") {
-      datePicker.showPicker();
-    } else {
-      datePicker.focus();
+    try {
+      if (typeof datePicker.showPicker === "function") {
+        datePicker.showPicker();
+        return;
+      }
+    } catch (error) {
+      // Some browsers reject showPicker() outside a native gesture.
+    }
+    datePicker.focus();
+    if (typeof datePicker.click === "function") {
       datePicker.click();
     }
   });
@@ -887,6 +919,146 @@ function readFileAsDataUrl(file) {
     reader.onerror = () => reject(reader.error || new Error("Impossible de lire l’image."));
     reader.readAsDataURL(file);
   });
+}
+
+async function cropLabelFromPhoto(file) {
+  if (typeof createImageBitmap !== "function") {
+    throw new Error("La détection de l’étiquette n’est pas prise en charge.");
+  }
+
+  const image = await createImageBitmap(file);
+  try {
+    const analysisScale = Math.min(1, 640 / Math.max(image.width, image.height));
+    const analysisWidth = Math.max(1, Math.round(image.width * analysisScale));
+    const analysisHeight = Math.max(1, Math.round(image.height * analysisScale));
+    const analysisCanvas = document.createElement("canvas");
+    analysisCanvas.width = analysisWidth;
+    analysisCanvas.height = analysisHeight;
+    const analysisContext = analysisCanvas.getContext("2d", { willReadFrequently: true });
+    if (!analysisContext) throw new Error("Impossible d’analyser l’image.");
+    analysisContext.drawImage(image, 0, 0, analysisWidth, analysisHeight);
+
+    const { data } = analysisContext.getImageData(0, 0, analysisWidth, analysisHeight);
+    const pixels = analysisWidth * analysisHeight;
+    const cornerColors = [
+      averageCornerColor(data, analysisWidth, analysisHeight, 0, 0),
+      averageCornerColor(data, analysisWidth, analysisHeight, analysisWidth - 1, 0),
+      averageCornerColor(data, analysisWidth, analysisHeight, 0, analysisHeight - 1),
+      averageCornerColor(data, analysisWidth, analysisHeight, analysisWidth - 1, analysisHeight - 1)
+    ];
+    const background = new Uint8Array(pixels);
+    const reachable = new Uint8Array(pixels);
+    const queue = new Int32Array(pixels);
+    const colorThreshold = 58 * 58;
+    let head = 0;
+    let tail = 0;
+
+    for (let index = 0; index < pixels; index += 1) {
+      const offset = index * 4;
+      const red = data[offset];
+      const green = data[offset + 1];
+      const blue = data[offset + 2];
+      background[index] = cornerColors.some(color => {
+        const dr = red - color[0];
+        const dg = green - color[1];
+        const db = blue - color[2];
+        return dr * dr + dg * dg + db * db <= colorThreshold;
+      }) ? 1 : 0;
+    }
+
+    const enqueue = index => {
+      if (background[index] && !reachable[index]) {
+        reachable[index] = 1;
+        queue[tail++] = index;
+      }
+    };
+    for (let x = 0; x < analysisWidth; x += 1) {
+      enqueue(x);
+      enqueue((analysisHeight - 1) * analysisWidth + x);
+    }
+    for (let y = 0; y < analysisHeight; y += 1) {
+      enqueue(y * analysisWidth);
+      enqueue(y * analysisWidth + analysisWidth - 1);
+    }
+
+    while (head < tail) {
+      const index = queue[head++];
+      const x = index % analysisWidth;
+      const y = Math.floor(index / analysisWidth);
+      if (x > 0) enqueue(index - 1);
+      if (x + 1 < analysisWidth) enqueue(index + 1);
+      if (y > 0) enqueue(index - analysisWidth);
+      if (y + 1 < analysisHeight) enqueue(index + analysisWidth);
+    }
+
+    let left = analysisWidth;
+    let top = analysisHeight;
+    let right = -1;
+    let bottom = -1;
+    for (let y = 0; y < analysisHeight; y += 1) {
+      for (let x = 0; x < analysisWidth; x += 1) {
+        if (!reachable[y * analysisWidth + x]) {
+          left = Math.min(left, x);
+          top = Math.min(top, y);
+          right = Math.max(right, x);
+          bottom = Math.max(bottom, y);
+        }
+      }
+    }
+
+    const cropWidth = right - left + 1;
+    const cropHeight = bottom - top + 1;
+    if (cropWidth < analysisWidth * 0.2 || cropHeight < analysisHeight * 0.2
+      || cropWidth * cropHeight > pixels * 0.88) {
+      return { file, cropped: false };
+    }
+
+    const paddingX = Math.round(cropWidth * 0.025);
+    const paddingY = Math.round(cropHeight * 0.025);
+    const sourceLeft = Math.max(0, Math.floor((left - paddingX) / analysisScale));
+    const sourceTop = Math.max(0, Math.floor((top - paddingY) / analysisScale));
+    const sourceRight = Math.min(image.width, Math.ceil((right + 1 + paddingX) / analysisScale));
+    const sourceBottom = Math.min(image.height, Math.ceil((bottom + 1 + paddingY) / analysisScale));
+    const outputCanvas = document.createElement("canvas");
+    outputCanvas.width = sourceRight - sourceLeft;
+    outputCanvas.height = sourceBottom - sourceTop;
+    const outputContext = outputCanvas.getContext("2d");
+    if (!outputContext) throw new Error("Impossible de créer l’image recadrée.");
+    outputContext.drawImage(
+      image,
+      sourceLeft, sourceTop, outputCanvas.width, outputCanvas.height,
+      0, 0, outputCanvas.width, outputCanvas.height
+    );
+    const croppedBlob = await new Promise(resolve => outputCanvas.toBlob(resolve, "image/jpeg", 0.92));
+    if (!croppedBlob) throw new Error("Impossible de créer l’image recadrée.");
+    return {
+      file: new File([croppedBlob], file.name.replace(/\.[^.]+$/, ".jpg"), {
+        type: "image/jpeg",
+        lastModified: file.lastModified
+      }),
+      cropped: true
+    };
+  } finally {
+    image.close();
+  }
+}
+
+function averageCornerColor(data, width, height, cornerX, cornerY) {
+  const patchSize = Math.min(12, width, height);
+  const startX = cornerX === 0 ? 0 : width - patchSize;
+  const startY = cornerY === 0 ? 0 : height - patchSize;
+  const totals = [0, 0, 0];
+  let count = 0;
+  for (let y = startY; y < startY + patchSize; y += 1) {
+    for (let x = startX; x < startX + patchSize; x += 1) {
+      const offset = (y * width + x) * 4;
+      totals[0] += data[offset];
+      totals[1] += data[offset + 1];
+      totals[2] += data[offset + 2];
+      count += 1;
+    }
+  }
+  return totals.map(total => total / count);
 }
 
 function openModal() {

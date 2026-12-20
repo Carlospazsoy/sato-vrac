@@ -159,8 +159,8 @@ footer { min-height: 75px; display: flex; align-items: center; gap: 12px; border
 .field input:focus, .field select:focus { border-color: #91a58f; box-shadow: 0 0 0 3px rgba(47,96,72,.07); }
 .date-input-control { position: relative; }
 .date-input-control > input[type="text"] { padding-right: 48px; }
-.date-picker-native { position: absolute; top: 0; right: 0; width: 1px !important; height: 1px !important; padding: 0 !important; opacity: 0; pointer-events: none; }
-.date-calendar-button { position: absolute; top: 1px; right: 1px; display: grid; width: 38px; height: 38px; place-items: center; border: 0; border-left: 1px solid #e1e5dd; border-radius: 0 4px 4px 0; background: #fff; color: #65766a; }
+.date-input-control > input.date-picker-native { position: absolute; top: 1px; right: 1px; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 0 4px 4px 0; opacity: 0; pointer-events: none; }
+.date-calendar-button { position: absolute; z-index: 1; top: 1px; right: 1px; display: grid; width: 38px; height: 38px; place-items: center; border: 0; border-left: 1px solid #e1e5dd; border-radius: 0 4px 4px 0; background: #fff; color: #65766a; }
 .date-calendar-button:hover { background: #f3f6f1; color: var(--green); }
 .date-calendar-button:focus-visible { outline: 2px solid rgba(47,96,72,.35); outline-offset: -3px; }
 .date-calendar-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
