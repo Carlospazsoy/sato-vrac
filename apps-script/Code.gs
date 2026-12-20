@@ -466,10 +466,73 @@ function initializeCatalog_(spreadsheet, defaultCategories, defaultProducts) {
         sheet.getRange(2, 1, rows.length, CATALOG_HEADERS_.length).setValues(rows);
       }
     }
+    migrateCatalog_(sheet, defaultCategories);
     return readCatalog_(sheet);
   } finally {
     lock.releaseLock();
   }
+}
+
+function migrateCatalog_(sheet, defaultCategories) {
+  const legacyCategories = new Set([
+    "Flocons / Muesli / Krounchy",
+    "Biscuits / Chocolat / Sucre",
+    "Graines / Légumineuses"
+  ]);
+  const desiredCategories = [];
+  (Array.isArray(defaultCategories) ? defaultCategories : []).forEach(category => {
+    const name = normalizeCatalogName_(category, "Le nom de la catégorie", 80);
+    if (desiredCategories.indexOf(name) === -1) desiredCategories.push(name);
+  });
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    desiredCategories.forEach(category => appendCatalogRow_(sheet, ["category", "", category, "", ""]));
+    return;
+  }
+  const rows = sheet.getRange(2, 1, lastRow - 1, CATALOG_HEADERS_.length).getDisplayValues();
+  const categoryRowsToDelete = [];
+  const remainingCategories = new Set();
+  let changed = false;
+  rows.forEach((row, index) => {
+    if (row[0] === "category") {
+      if (legacyCategories.has(row[2])) {
+        categoryRowsToDelete.push(index + 2);
+        changed = true;
+      } else {
+        remainingCategories.add(row[2]);
+      }
+    } else if (row[0] === "product") {
+      const category = migrateProductCategory_(row[3], row[2]);
+      if (category !== row[3]) {
+        row[3] = category;
+        changed = true;
+      }
+      remainingCategories.add(category);
+    }
+  });
+
+  if (changed) {
+    const range = sheet.getRange(2, 1, rows.length, CATALOG_HEADERS_.length);
+    range.setNumberFormat("@");
+    range.setValues(rows);
+    categoryRowsToDelete.reverse().forEach(rowNumber => sheet.deleteRow(rowNumber));
+  }
+  desiredCategories.forEach(category => {
+    if (!remainingCategories.has(category)) {
+      appendCatalogRow_(sheet, ["category", "", category, "", ""]);
+      remainingCategories.add(category);
+    }
+  });
+}
+
+function migrateProductCategory_(category, productName) {
+  if (category === "Flocons / Muesli / Krounchy") return "Flocons et Mueslis";
+  if (category === "Graines / Légumineuses") return "Céréales et graines";
+  if (category === "Biscuits / Chocolat / Sucre") {
+    return /sucre|bonbon/i.test(productName || "") ? "Sucres" : "Biscuits / Chocolats";
+  }
+  return category;
 }
 
 function readCatalog_(sheet) {

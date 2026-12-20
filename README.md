@@ -4,7 +4,9 @@ Application web pour rechercher des produits par nom, filtrer par catégorie, di
 
 ## Mode local
 
-Ouvrez `index.html` dans un navigateur moderne. Le catalogue contient cinq exemples dans chacune des quatre catégories. Les suivis et les photos sont conservés dans IndexedDB sur ce navigateur et cet appareil.
+Ouvrez `index.html` dans un navigateur moderne. Le catalogue utilise les catégories Boulangerie / Pâtisseries, Riz, Céréales et graines, Fruits secs, Pâtes, Thé et café, Flocons et Mueslis, Biscuits / Chocolats et Sucres. Les produits et les photos sont conservés dans IndexedDB sur ce navigateur et cet appareil.
+
+Les anciens catalogues local et Apps Script sont migrés au premier chargement : les produits sont reclassés dans les nouvelles catégories, les catégories personnalisées sont conservées et les catégories inscrites dans l’historique des suivis ne sont pas modifiées.
 
 La première modification du catalogue demande de créer un mot de passe d’au moins 8 caractères; seule son empreinte est conservée sur cet appareil.
 

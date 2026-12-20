@@ -1,8 +1,13 @@
 const CATEGORIES = [
+  "Boulangerie / Pâtisseries",
+  "Riz",
+  "Céréales et graines",
   "Fruits secs",
-  "Flocons / Muesli / Krounchy",
-  "Biscuits / Chocolat / Sucre",
-  "Graines / Légumineuses"
+  "Pâtes",
+  "Thé et café",
+  "Flocons et Mueslis",
+  "Biscuits / Chocolats",
+  "Sucres"
 ];
 
 const SEED_PRODUCTS = [
@@ -11,21 +16,21 @@ const SEED_PRODUCTS = [
   ["Fruits secs", "Noix de cajou"],
   ["Fruits secs", "Raisins secs"],
   ["Fruits secs", "Abricots secs"],
-  ["Flocons / Muesli / Krounchy", "Flocons d'avoine"],
-  ["Flocons / Muesli / Krounchy", "Muesli fruits rouges"],
-  ["Flocons / Muesli / Krounchy", "Krounchy chocolat"],
-  ["Flocons / Muesli / Krounchy", "Granola noisette"],
-  ["Flocons / Muesli / Krounchy", "Flocons de sarrasin"],
-  ["Biscuits / Chocolat / Sucre", "Pépites chocolat noir"],
-  ["Biscuits / Chocolat / Sucre", "Bonbons au miel"],
-  ["Biscuits / Chocolat / Sucre", "Sucre de canne"],
-  ["Biscuits / Chocolat / Sucre", "Biscuits spéculoos"],
-  ["Biscuits / Chocolat / Sucre", "Chocolat au lait en pistoles"],
-  ["Graines / Légumineuses", "Lentilles corail"],
-  ["Graines / Légumineuses", "Pois chiches"],
-  ["Graines / Légumineuses", "Graines de chia"],
-  ["Graines / Légumineuses", "Graines de courge"],
-  ["Graines / Légumineuses", "Haricots rouges"]
+  ["Flocons et Mueslis", "Flocons d'avoine"],
+  ["Flocons et Mueslis", "Muesli fruits rouges"],
+  ["Flocons et Mueslis", "Krounchy chocolat"],
+  ["Flocons et Mueslis", "Granola noisette"],
+  ["Flocons et Mueslis", "Flocons de sarrasin"],
+  ["Biscuits / Chocolats", "Pépites chocolat noir"],
+  ["Sucres", "Bonbons au miel"],
+  ["Sucres", "Sucre de canne"],
+  ["Biscuits / Chocolats", "Biscuits spéculoos"],
+  ["Biscuits / Chocolats", "Chocolat au lait en pistoles"],
+  ["Céréales et graines", "Lentilles corail"],
+  ["Céréales et graines", "Pois chiches"],
+  ["Céréales et graines", "Graines de chia"],
+  ["Céréales et graines", "Graines de courge"],
+  ["Céréales et graines", "Haricots rouges"]
 ].map(([category, name], index) => ({
   id: `product-${index + 1}`,
   category,
@@ -139,19 +144,24 @@ async function loadProducts() {
     db.close();
   }
   if (!stored) {
-    categories = Array.isArray(storedCategories) ? storedCategories.slice() : CATEGORIES.slice();
-    await saveProducts(SEED_PRODUCTS);
-    if (!storedCategories) await saveCategories(categories);
-    return SEED_PRODUCTS.map(product => ({ ...product, traces: [] }));
+    const catalog = migrateLocalCatalog(
+      Array.isArray(storedCategories) ? storedCategories : CATEGORIES,
+      SEED_PRODUCTS
+    );
+    categories = catalog.categories;
+    await saveCatalog(catalog.products, categories);
+    return catalog.products.map(product => ({ ...product, traces: [] }));
   }
-  const migrated = normalizeProducts(stored);
-  if (migrated.changed) await saveProducts(migrated.products);
-  categories = Array.isArray(storedCategories) ? storedCategories.slice() : CATEGORIES.slice();
-  migrated.products.forEach(product => {
-    if (!categories.includes(product.category)) categories.push(product.category);
-  });
-  if (!storedCategories || categories.length !== storedCategories.length) await saveCategories(categories);
-  return migrated.products;
+  const normalized = normalizeProducts(stored);
+  const catalog = migrateLocalCatalog(
+    Array.isArray(storedCategories) ? storedCategories : CATEGORIES,
+    normalized.products
+  );
+  categories = catalog.categories;
+  if (normalized.changed || catalog.changed || !storedCategories) {
+    await saveCatalog(catalog.products, categories);
+  }
+  return catalog.products;
 }
 
 async function saveProducts(nextProducts) {
@@ -348,6 +358,39 @@ function normalizeProducts(storedProducts) {
   return { products: migratedProducts, changed };
 }
 
+function migrateProductCategory(category, productName) {
+  if (category === "Flocons / Muesli / Krounchy") return "Flocons et Mueslis";
+  if (category === "Graines / Légumineuses") return "Céréales et graines";
+  if (category === "Biscuits / Chocolat / Sucre") {
+    return /sucre|bonbon/i.test(productName) ? "Sucres" : "Biscuits / Chocolats";
+  }
+  return category;
+}
+
+function migrateLocalCatalog(storedCategories, storedProducts) {
+  const legacyCategories = new Set([
+    "Flocons / Muesli / Krounchy",
+    "Biscuits / Chocolat / Sucre",
+    "Graines / Légumineuses"
+  ]);
+  const migratedCategories = CATEGORIES.slice();
+  let changed = false;
+  storedCategories.forEach(category => {
+    if (legacyCategories.has(category)) {
+      changed = true;
+    } else if (!migratedCategories.includes(category)) {
+      migratedCategories.push(category);
+    }
+  });
+  const migratedProducts = storedProducts.map(product => {
+    const category = migrateProductCategory(product.category, product.name);
+    if (category !== product.category) changed = true;
+    if (!migratedCategories.includes(category)) migratedCategories.push(category);
+    return category === product.category ? product : { ...product, category };
+  });
+  return { categories: migratedCategories, products: migratedProducts, changed };
+}
+
 function renderProducts() {
   if (categorySort === "activity") renderFilters();
   const query = elements.search.value.trim().toLocaleLowerCase("fr");
@@ -384,7 +427,11 @@ function renderProducts() {
     const groupProducts = filtered
       .filter(product => product.category === categoryName)
       .sort((a, b) => compareNames(a.name, b.name));
-    if (!groupProducts.length) return;
+    const showEmptyCategory = !query
+      && selectedStatus === "all"
+      && selectedDateFilter === "all"
+      && (selectedCategory === "all" || selectedCategory === categoryName);
+    if (!groupProducts.length && !showEmptyCategory) return;
     const group = document.createElement("section");
     group.className = "category-group";
     const groupHeading = document.createElement("h3");
