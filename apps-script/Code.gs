@@ -375,7 +375,8 @@ function deleteTracePhoto(traceId, today) {
   return true;
 }
 
-function deleteTrace(productId, traceId) {
+function deleteTrace(productId, traceId, today) {
+  if (!isIsoDate_(today)) throw new Error("La date de suppression est invalide.");
   const storage = getStorage_();
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -384,6 +385,7 @@ function deleteTrace(productId, traceId) {
     if (!rowNumber) throw new Error("La fiche de traçabilité est introuvable.");
     const row = storage.sheet.getRange(rowNumber, 1, 1, TRACE_HEADERS_.length).getDisplayValues()[0];
     if (row[1] !== productId) throw new Error("Cette fiche ne correspond pas au produit sélectionné.");
+    if (row[5] !== today) throw new Error("Seuls les suivis créés aujourd’hui peuvent être supprimés.");
     const file = row[9] ? DriveApp.getFileById(row[9]) : null;
     if (file) file.setTrashed(true);
     try {
